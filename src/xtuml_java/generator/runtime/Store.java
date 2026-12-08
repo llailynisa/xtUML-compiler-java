@@ -55,6 +55,10 @@ public final class Store {
         return null;
     }
 
+    public static <T> T selectOne(Class<T> cls, Predicate<T> where) {
+        return Ops.one(selectMany(cls, where));
+    }
+
     public static int count(Class<?> cls) {
         return all(cls).size();
     }

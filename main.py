@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""Titik masuk xtuml2java.
-
-  python main.py                      -> GUI Tkinter
-  python main.py gui                  -> GUI Tkinter
-  python main.py validate model.json  -> validasi
-  python main.py generate model.json -o out --diagrams png
-  python main.py run model.json       -> generate + javac + java
-"""
 import sys
 from pathlib import Path
 

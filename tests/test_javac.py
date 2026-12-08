@@ -20,28 +20,31 @@ HAS_JDK = shutil.which("javac") is not None and shutil.which("java") is not None
 
 @pytest.mark.skipif(not HAS_JDK, reason="JDK (javac/java) tidak tersedia di PATH")
 def test_parking_gate_compiles_and_runs_end_to_end(tmp_path: Path) -> None:
-    """models/parking_gate.json -> generate Java -> javac -> java parking.Main."""
+    """models/parking_gate.json -> generate single-file Java -> javac -> java parking.Main."""
     out_dir = tmp_path / "out"
     exit_code = run_cli([str(PARKING_GATE_PATH), "-o", str(out_dir), "--compile", "--run"])
     assert exit_code == 0
 
     pkg_dir = out_dir / "parking"
-    expected_files = [
-        "SlotStatus.java",
-        "VehicleType.java",
-        "ParkingLot.java",
-        "ParkingSlot.java",
-        "Gate.java",
-        "EntryGate.java",
-        "ExitGate.java",
-        "Vehicle.java",
-        "ParkingSession.java",
-        "ModelSetup.java",
-        "Main.java",
+    # Hanya satu file sumber .java yang dihasilkan
+    assert [p.name for p in pkg_dir.glob("*.java")] == ["Main.java"]
+
+    # Namun semua kelas tetap dikompilasi menjadi file .class masing-masing oleh javac
+    expected_classes = [
+        "SlotStatus",
+        "VehicleType",
+        "ParkingLot",
+        "ParkingSlot",
+        "Gate",
+        "EntryGate",
+        "ExitGate",
+        "Vehicle",
+        "ParkingSession",
+        "ModelSetup",
+        "Main",
     ]
-    for fname in expected_files:
-        assert (pkg_dir / fname).exists(), f"File {fname} tidak dihasilkan"
-        assert (pkg_dir / fname.replace(".java", ".class")).exists(), f"Bytecode {fname} tidak terbentuk"
+    for cname in expected_classes:
+        assert (pkg_dir / f"{cname}.class").exists(), f"Bytecode {cname}.class tidak terbentuk"
 
 
 @pytest.mark.skipif(not HAS_JDK, reason="JDK (javac/java) tidak tersedia di PATH")
@@ -86,6 +89,7 @@ def test_cardinality_violation_throws_exception_at_runtime(tmp_path: Path) -> No
     assert rproc.returncode != 0
     assert "Pelanggaran kardinalitas" in rproc.stdout or "CardinalityViolationException" in rproc.stderr
 
+
 @pytest.mark.skipif(not HAS_JDK, reason="JDK (javac/java) tidak tersedia di PATH")
 def test_unrecognized_oal_todo_still_passes_javac(tmp_path: Path) -> None:
     """Baris OAL yang tidak dikenal menghasilkan // TODO dan tetap lolos kompilasi javac."""
@@ -124,3 +128,53 @@ def test_unrecognized_oal_todo_still_passes_javac(tmp_path: Path) -> None:
     written = write_project(proj, out_dir)
     cproc = subprocess.run(["javac", *[str(p) for p in written]], capture_output=True, text=True)
     assert cproc.returncode == 0, cproc.stderr
+
+
+@pytest.mark.skipif(not HAS_JDK, reason="JDK (javac/java) tidak tersedia di PATH")
+def test_oal_while_and_unary_arithmetic_compile(tmp_path: Path) -> None:
+    model_data = {
+        "package": "oalcore",
+        "classes": [
+            {
+                "name": "Counter",
+                "operations": [
+                    {
+                        "name": "normalize",
+                        "params": [{"name": "value", "type": "integer"}],
+                        "return_type": "integer",
+                        "body": [
+                            "result = -value;",
+                            "while (result < 0)",
+                            "  result = result + 1;",
+                            "end while;",
+                            "return +result;",
+                        ],
+                    },
+                    {
+                        "name": "findItem",
+                        "body": ["select one item from instances of Item where selected.value == 1;"],
+                    },
+                ],
+            },
+            {"name": "Item", "attributes": [{"name": "value", "type": "integer"}]},
+        ],
+        "scenario": [
+            "create object instance counter of Counter;",
+            "create object instance item of Item;",
+            "item.value = 1;",
+            "counter.findItem();",
+        ],
+    }
+
+    res = load_from_text(json.dumps(model_data))
+    assert res.ok and res.model is not None
+
+    written = write_project(generate_project(res.model), tmp_path / "out")
+    cproc = subprocess.run(["javac", *[str(p) for p in written]], capture_output=True, text=True)
+    assert cproc.returncode == 0, cproc.stderr
+    rproc = subprocess.run(
+        ["java", "-cp", str(tmp_path / "out"), "oalcore.Main"],
+        capture_output=True,
+        text=True,
+    )
+    assert rproc.returncode == 0, rproc.stderr

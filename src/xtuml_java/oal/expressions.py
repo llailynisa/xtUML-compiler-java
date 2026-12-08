@@ -23,6 +23,7 @@ from ..ir.model import (
 class OalContext:
     model: Model
     cls: Optional[XtClass] = None
+    return_type: TypeRef = VOID
     vars: Dict[str, TypeRef] = field(default_factory=dict)
     selected_type: Optional[TypeRef] = None
     has_rcvd_evt: bool = False
@@ -32,11 +33,40 @@ class OalContext:
         return OalContext(
             model=self.model,
             cls=self.cls,
+            return_type=self.return_type,
             vars=dict(self.vars),
             selected_type=self.selected_type,
             has_rcvd_evt=self.has_rcvd_evt,
             event_params=dict(self.event_params),
         )
+
+
+def is_assignable(model: Model, expected: TypeRef, actual: TypeRef) -> bool:
+    if expected == actual:
+        return True
+    if actual.kind == "null":
+        return expected.kind in ("string", "enum", "inst_ref", "inst_ref_set")
+    if expected.kind == "real" and actual.kind == "integer":
+        return True
+    if expected.kind == "inst_ref" and actual.kind == "inst_ref":
+        target = model.resolve_class(expected.target or "")
+        source = model.resolve_class(actual.target or "")
+        return target is not None and source is not None and model.is_subtype_of(source, target)
+    return False
+
+
+def _is_numeric(type_ref: TypeRef) -> bool:
+    return type_ref.kind in ("integer", "real")
+
+
+def _are_comparable(model: Model, left: TypeRef, right: TypeRef) -> bool:
+    if left.kind == "void" or right.kind == "void":
+        return False
+    return (
+        is_assignable(model, left, right)
+        or is_assignable(model, right, left)
+        or (_is_numeric(left) and _is_numeric(right))
+    )
 
 
 def _split_top_level(expr: str, operators: Tuple[str, ...]) -> Optional[Tuple[str, str, str]]:
@@ -82,6 +112,12 @@ def _split_top_level(expr: str, operators: Tuple[str, ...]) -> Optional[Tuple[st
                     # Hindari memecah == atau != saat mencari =
                     if op in ("<", ">") and i + 1 < len(expr) and expr[i + 1] == "=":
                         continue
+                    if op in ("+", "-"):
+                        previous = start - 1
+                        while previous >= 0 and expr[previous].isspace():
+                            previous -= 1
+                        if previous < 0 or expr[previous] in "(+-*/%<>=!&|":
+                            continue
                     left = expr[:start].strip()
                     right = expr[i + 1 :].strip()
                     if left and right:
@@ -154,6 +190,67 @@ def _split_args(arg_str: str) -> List[str]:
     return parts
 
 
+def _split_named_arg(argument: str) -> Optional[Tuple[str, str]]:
+    depth = 0
+    in_string = False
+    escape = False
+    for i, char in enumerate(argument):
+        if in_string:
+            if escape:
+                escape = False
+            elif char == "\\":
+                escape = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char == ":" and depth == 0:
+            if (i > 0 and argument[i - 1] == ":") or (i + 1 < len(argument) and argument[i + 1] == ":"):
+                continue
+            name, value = argument[:i].strip(), argument[i + 1 :].strip()
+            if name and value:
+                return name, value
+    return None
+
+
+def _ordered_arguments(raw_args: List[str], parameter_names: List[str]) -> List[str]:
+    if not raw_args and not parameter_names:
+        return []
+
+    indexes = {name: index for index, name in enumerate(parameter_names)}
+    values: Dict[int, str] = {}
+    next_positional = 0
+    for raw_arg in raw_args:
+        named = _split_named_arg(raw_arg)
+        if named:
+            name, value = named
+            if name not in indexes:
+                raise ValueError(f"Parameter bernama '{name}' tidak ditemukan.")
+            index = indexes[name]
+        else:
+            while next_positional in values:
+                next_positional += 1
+            if next_positional >= len(parameter_names):
+                raise ValueError("Jumlah argumen melebihi jumlah parameter.")
+            index = next_positional
+            value = raw_arg.strip()
+            next_positional += 1
+
+        if index in values:
+            raise ValueError(f"Parameter '{parameter_names[index]}' diisi lebih dari sekali.")
+        values[index] = value
+
+    missing = [name for index, name in enumerate(parameter_names) if index not in values]
+    if missing:
+        raise ValueError(f"Argumen untuk parameter berikut belum diberikan: {', '.join(missing)}.")
+    return [values[index] for index in range(len(parameter_names))]
+
+
 def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
     """Menerjemahkan ekspresi OAL menjadi (kode_java, inferensi_TypeRef)."""
     e = _strip_outer_parens(expr)
@@ -164,22 +261,28 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
     split = _split_top_level(e, ("or", "||"))
     if split:
         l_code, _, r_code = split
-        lj, _ = translate_expr(l_code, ctx)
-        rj, _ = translate_expr(r_code, ctx)
+        lj, left_type = translate_expr(l_code, ctx)
+        rj, right_type = translate_expr(r_code, ctx)
+        if left_type != BOOLEAN or right_type != BOOLEAN:
+            raise ValueError("Operator logika memerlukan operand boolean.")
         return f"({lj} || {rj})", BOOLEAN
 
     # 2. Logical AND
     split = _split_top_level(e, ("and", "&&"))
     if split:
         l_code, _, r_code = split
-        lj, _ = translate_expr(l_code, ctx)
-        rj, _ = translate_expr(r_code, ctx)
+        lj, left_type = translate_expr(l_code, ctx)
+        rj, right_type = translate_expr(r_code, ctx)
+        if left_type != BOOLEAN or right_type != BOOLEAN:
+            raise ValueError("Operator logika memerlukan operand boolean.")
         return f"({lj} && {rj})", BOOLEAN
 
     # 3. Unary NOT
-    m_not = re.fullmatch(r"(?:not\s+|!\s*)(.+)", e)
+    m_not = re.fullmatch(r"(?:not\b\s*|!\s*)(.+)", e)
     if m_not:
-        inner_j, _ = translate_expr(m_not.group(1), ctx)
+        inner_j, inner_type = translate_expr(m_not.group(1), ctx)
+        if inner_type != BOOLEAN:
+            raise ValueError("Operator not memerlukan operand boolean.")
         return f"(!{inner_j})", BOOLEAN
 
     # 4. Equality (==, !=)
@@ -188,6 +291,8 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
         l_code, op, r_code = split
         lj, lt = translate_expr(l_code, ctx)
         rj, rt = translate_expr(r_code, ctx)
+        if not _are_comparable(ctx.model, lt, rt):
+            raise ValueError(f"Tipe {lt} dan {rt} tidak dapat dibandingkan.")
         if lt.kind == "string" or rt.kind == "string":
             eq_call = f"Ops.eq({lj}, {rj})"
             return (eq_call if op == "==" else f"!{eq_call}"), BOOLEAN
@@ -197,8 +302,10 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
     split = _split_top_level(e, ("<=", ">=", "<", ">"))
     if split:
         l_code, op, r_code = split
-        lj, _ = translate_expr(l_code, ctx)
-        rj, _ = translate_expr(r_code, ctx)
+        lj, lt = translate_expr(l_code, ctx)
+        rj, rt = translate_expr(r_code, ctx)
+        if not (_is_numeric(lt) and _is_numeric(rt)):
+            raise ValueError(f"Operator '{op}' memerlukan operand numerik.")
         return f"({lj} {op} {rj})", BOOLEAN
 
     # 6. Additive (+, -)
@@ -208,7 +315,11 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
         lj, lt = translate_expr(l_code, ctx)
         rj, rt = translate_expr(r_code, ctx)
         if op == "+" and (lt.kind == "string" or rt.kind == "string"):
+            if lt.kind != "string" or rt.kind != "string":
+                raise ValueError("Operator '+' memerlukan dua operand string atau dua operand numerik.")
             return f"({lj} + {rj})", STRING
+        if not (_is_numeric(lt) and _is_numeric(rt)):
+            raise ValueError(f"Operator '{op}' memerlukan operand numerik.")
         res_t = REAL if (lt.kind == "real" or rt.kind == "real") else INTEGER
         return f"({lj} {op} {rj})", res_t
 
@@ -218,10 +329,21 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
         l_code, op, r_code = split
         lj, lt = translate_expr(l_code, ctx)
         rj, rt = translate_expr(r_code, ctx)
+        if not (_is_numeric(lt) and _is_numeric(rt)):
+            raise ValueError(f"Operator '{op}' memerlukan operand numerik.")
         res_t = REAL if (lt.kind == "real" or rt.kind == "real") else INTEGER
         return f"({lj} {op} {rj})", res_t
 
-    # 8. Built-in unary OAL functions: empty, not_empty, cardinality
+    # 8. Unary numeric signs
+    m_sign = re.fullmatch(r"([+-])\s*(.+)", e)
+    if m_sign:
+        op, operand = m_sign.groups()
+        operand_j, operand_t = translate_expr(operand, ctx)
+        if operand_t.kind not in ("integer", "real"):
+            raise ValueError(f"Operator unary '{op}' memerlukan operand numerik.")
+        return f"({op}{operand_j})", operand_t
+
+    # 9. Built-in unary OAL functions: empty, not_empty, cardinality
     m_builtin = re.fullmatch(r"(empty|not_empty|cardinality)\s*(?:\((.+)\)|\s+([A-Za-z_][A-Za-z0-9_.]*))", e)
     if m_builtin:
         fn, arg_paren, arg_space = m_builtin.groups()
@@ -231,7 +353,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
         ret_t = INTEGER if fn == "cardinality" else BOOLEAN
         return f"{java_fn}({aj})", ret_t
 
-    # 9. Enum literal: EnumName::VALUE -> EnumName.VALUE
+    # 10. Enum literal: EnumName::VALUE -> EnumName.VALUE
     m_enum = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)::([A-Za-z_][A-Za-z0-9_]*)", e)
     if m_enum:
         ename, val = m_enum.groups()
@@ -239,21 +361,23 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             return f"{ename}.{val}", TypeRef("enum", ename)
         raise ValueError(f"Enum '{ename}' tidak ditemukan.")
 
-    # 10. String literal
+    # 11. String literal
     if len(e) >= 2 and e.startswith('"') and e.endswith('"'):
         return e, STRING
 
-    # 11. Boolean / null / numeric literals
+    # 12. Boolean / null / numeric literals
     if e in ("true", "false"):
         return f"Ops.bool({e})", BOOLEAN
     if e == "null":
-        return "null", VOID
+        return "null", TypeRef("null")
     if re.fullmatch(r"-?\d+", e):
         return e, INTEGER
-    if re.fullmatch(r"-?\d+\.\d+", e):
-        return e, REAL
+    if re.fullmatch(r"\d+\.\d+|\d+\.", e):
+        return (e if "." in e and not e.endswith(".") else e + "0"), REAL
+    if re.fullmatch(r"\.\d+", e):
+        return "0" + e, REAL
 
-    # 12. Method call pada objek: target.op(p1: val1, ...) atau target.op(val1)
+    # 13. Method call pada objek: target.op(p1: val1, ...) atau target.op(val1)
     m_call = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\((.*)\)", e)
     if m_call:
         target_name, op_name, args_raw = m_call.groups()
@@ -262,36 +386,27 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
         op_def = ctx.model.find_operation(target_cls, op_name) if target_cls else None
 
         raw_parts = _split_args(args_raw)
-        if op_def and op_def.params:
-            # Dukung argumen bernama (veh: car) maupun posisional (car)
-            named_map: Dict[str, str] = {}
-            pos_list: List[str] = []
-            for p in raw_parts:
-                if ":" in p and not p.lstrip().startswith('"'):
-                    k, v = p.split(":", 1)
-                    vj, _ = translate_expr(v.strip(), ctx)
-                    named_map[k.strip()] = vj
-                else:
-                    vj, _ = translate_expr(p, ctx)
-                    pos_list.append(vj)
-            ordered_args: List[str] = []
-            for idx, param in enumerate(op_def.params):
-                if param.name in named_map:
-                    ordered_args.append(named_map[param.name])
-                elif idx < len(pos_list):
-                    ordered_args.append(pos_list[idx])
+        if op_def:
+            raw_ordered = _ordered_arguments(raw_parts, [p.name for p in op_def.params])
+            ordered_args = []
+            for param, arg in zip(op_def.params, raw_ordered):
+                arg_java, arg_type = translate_expr(arg, ctx)
+                if not is_assignable(ctx.model, param.type, arg_type):
+                    raise ValueError(f"Tipe argumen untuk '{param.name}' tidak cocok.")
+                ordered_args.append(arg_java)
             ret_t = op_def.return_type
             return f"{target_java}.{op_name}({', '.join(ordered_args)})", ret_t
         else:
             args_j = []
             for p in raw_parts:
-                val_part = p.split(":", 1)[1].strip() if (":" in p and not p.lstrip().startswith('"')) else p
+                named = _split_named_arg(p)
+                val_part = named[1] if named else p
                 vj, _ = translate_expr(val_part, ctx)
                 args_j.append(vj)
             ret_t = op_def.return_type if op_def else VOID
             return f"{target_java}.{op_name}({', '.join(args_j)})", ret_t
 
-    # 13. Member access: self.attr, selected.attr, rcvd_evt.param, var.attr
+    # 14. Member access: self.attr, selected.attr, rcvd_evt.param, var.attr
     m_member = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)", e)
     if m_member:
         obj_name, member = m_member.groups()
@@ -311,7 +426,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             raise ValueError(f"Atribut '{member}' tidak ditemukan pada kelas '{target_cls.name}'.")
         return f"{target_java}.{getter_name(member)}()", attr.type
 
-    # 14. Simple identifier: self, selected, atau variabel lokal/parameter
+    # 15. Simple identifier: self, selected, atau variabel lokal/parameter
     if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", e):
         return _resolve_target(e, ctx)
 

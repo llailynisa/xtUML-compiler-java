@@ -58,4 +58,12 @@ public final class Ops {
     public static <T> T first(List<T> list) {
         return (list == null || list.isEmpty()) ? null : list.get(0);
     }
+
+    public static <T> T one(List<T> list) {
+        if (list == null || list.size() != 1) {
+            throw new IllegalStateException("Select one expected exactly one instance.");
+        }
+        return list.get(0);
+    }
+
 }

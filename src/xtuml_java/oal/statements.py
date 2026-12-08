@@ -5,6 +5,7 @@ import re
 from typing import List, Optional, Tuple
 
 from ..ir.model import (
+    BOOLEAN,
     VOID,
     Model,
     TypeRef,
@@ -12,7 +13,7 @@ from ..ir.model import (
     safe_ident,
     setter_name,
 )
-from .expressions import OalContext, _split_args, translate_expr
+from .expressions import OalContext, _ordered_arguments, _split_args, is_assignable, translate_expr
 
 
 def _parse_chain(chain_str: str, ctx: OalContext) -> Tuple[str, TypeRef, List[Tuple[str, XtClass, Optional[str]]]]:
@@ -88,6 +89,7 @@ def _emit_navigation(
 ) -> str:
     root_expr, root_type, hops = _parse_chain(chain_str, ctx)
     is_many = cardinality == "many"
+    is_one = cardinality == "one"
     is_collection = root_type.kind == "inst_ref_set"
 
     cur_expr = root_expr
@@ -96,8 +98,10 @@ def _emit_navigation(
     for idx, (rel_id, target_cls, phrase) in enumerate(hops):
         is_last = idx == len(hops) - 1
         phrase_lit = f'"{phrase}"' if phrase else "null"
-        if not is_collection and is_last and not is_many and not where_raw:
+        if not is_collection and is_last and not is_many and not where_raw and not is_one:
             cur_expr = f'Relationships.navigateOne({cur_expr}, "{rel_id}", {target_cls.name}.class, {phrase_lit})'
+        elif not is_collection and is_last and is_one and not where_raw:
+            cur_expr = f'Ops.one(Relationships.navigate({cur_expr}, "{rel_id}", {target_cls.name}.class, {phrase_lit}))'
         elif is_collection:
             cur_expr = f'Relationships.navigateAll({cur_expr}, "{rel_id}", {target_cls.name}.class, {phrase_lit})'
             is_collection = True
@@ -108,10 +112,17 @@ def _emit_navigation(
     if where_raw:
         sub_ctx = ctx.copy()
         sub_ctx.selected_type = TypeRef("inst_ref", final_cls.name)
-        cond_j, _ = translate_expr(where_raw, sub_ctx)
-        stream_op = "collect(java.util.stream.Collectors.toList())" if is_many else "findFirst().orElse(null)"
-        cur_expr = f"{cur_expr}.stream().filter(selected -> {cond_j}).{stream_op}"
-    elif not is_many and is_collection:
+        cond_j, cond_type = translate_expr(where_raw, sub_ctx)
+        if cond_type != BOOLEAN:
+            raise ValueError("Kondisi where harus bertipe boolean.")
+        stream = f"{cur_expr}.stream().filter(selected -> {cond_j})"
+        if is_many or is_one:
+            cur_expr = f"Ops.one({stream}.collect(java.util.stream.Collectors.toList()))" if is_one else f"{stream}.collect(java.util.stream.Collectors.toList())"
+        else:
+            cur_expr = f"{stream}.findFirst().orElse(null)"
+    elif is_collection and is_one:
+        cur_expr = f"Ops.one({cur_expr})"
+    elif is_collection and not is_many:
         cur_expr = f"Ops.first({cur_expr})"
 
     jvar = safe_ident(var_name)
@@ -187,7 +198,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
 
     # 5. select any|many <var> from instances of <CLS> [where (<cond>)]
     m_sel_inst = re.fullmatch(
-        r"select\s+(any|many)\s+([A-Za-z_][A-Za-z0-9_]*)\s+from\s+instances\s+of\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+where\s+(.+))?",
+        r"select\s+(one|any|many)\s+([A-Za-z_][A-Za-z0-9_]*)\s+from\s+instances\s+of\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+where\s+(.+))?",
         s,
     )
     if m_sel_inst:
@@ -198,11 +209,13 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
         if where_raw:
             sub_ctx = ctx.copy()
             sub_ctx.selected_type = TypeRef("inst_ref", target_cls.name)
-            cond_j, _ = translate_expr(where_raw, sub_ctx)
+            cond_j, cond_type = translate_expr(where_raw, sub_ctx)
+            if cond_type != BOOLEAN:
+                raise ValueError("Kondisi where harus bertipe boolean.")
             pred = f"selected -> {cond_j}"
         else:
             pred = "null"
-        fn = "Store.selectMany" if card == "many" else "Store.selectAny"
+        fn = "Store.selectMany" if card == "many" else ("Store.selectOne" if card == "one" else "Store.selectAny")
         res_type = TypeRef("inst_ref_set" if card == "many" else "inst_ref", target_cls.name)
         jvar = safe_ident(vname)
         call = f"{fn}({target_cls.name}.class, {pred})"
@@ -228,31 +241,38 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
     if m_gen:
         cls_ref, ev_name, args_raw, target_var = m_gen.groups()
         ev_owner = ctx.model.resolve_class(cls_ref)
-        if ev_owner is None or ev_owner.state_machine is None or ev_owner.state_machine.event(ev_name) is None:
+        if ev_owner is None or ev_owner.state_machine is None:
+            raise ValueError(f"Event '{cls_ref}:{ev_name}' tidak ditemukan pada state machine.")
+        event_def = ev_owner.state_machine.event(ev_name)
+        if event_def is None:
             raise ValueError(f"Event '{cls_ref}:{ev_name}' tidak ditemukan pada state machine.")
         target_j, _ = translate_expr(target_var, ctx)
-        raw_parts = _split_args(args_raw)
-        if not raw_parts:
+        raw_parts = _ordered_arguments(
+            _split_args(args_raw),
+            [param.name for param in event_def.params],
+        )
+        if not event_def.params:
             return f'Runtime.generate({target_j}, new Event("{ev_name}"));'
         kv_items: List[str] = []
-        for idx, p in enumerate(raw_parts):
-            if ":" in p and not p.lstrip().startswith('"'):
-                k, v = p.split(":", 1)
-                vj, _ = translate_expr(v.strip(), ctx)
-                kv_items.append(f'"{k.strip()}", {vj}')
-            else:
-                ev_def = ev_owner.state_machine.event(ev_name)
-                pname = ev_def.params[idx].name if (ev_def and idx < len(ev_def.params)) else f"arg{idx}"
-                vj, _ = translate_expr(p, ctx)
-                kv_items.append(f'"{pname}", {vj}')
+        for param, raw_value in zip(event_def.params, raw_parts):
+            vj, value_type = translate_expr(raw_value, ctx)
+            if not is_assignable(ctx.model, param.type, value_type):
+                raise ValueError(f"Tipe argumen untuk event '{param.name}' tidak cocok.")
+            kv_items.append(f'"{param.name}", {vj}')
         return f'Runtime.generate({target_j}, Event.of("{ev_name}", {", ".join(kv_items)}));'
 
     # 8. return [<expr>]
     if s == "return":
+        if ctx.return_type != VOID:
+            raise ValueError("Operasi ini harus mengembalikan nilai.")
         return "return;"
     m_ret = re.fullmatch(r"return\s+(.+)", s)
     if m_ret:
-        rj, _ = translate_expr(m_ret.group(1), ctx)
+        if ctx.return_type == VOID:
+            raise ValueError("Operasi void tidak boleh mengembalikan nilai.")
+        rj, value_type = translate_expr(m_ret.group(1), ctx)
+        if not is_assignable(ctx.model, ctx.return_type, value_type):
+            raise ValueError("Tipe nilai return tidak cocok dengan return_type operasi.")
         return f"return {rj};"
 
     # 9. Attribute assignment: <obj>.<attr> = <expr>
@@ -266,7 +286,9 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
         attr = ctx.model.find_attribute(target_cls, attr_name)
         if attr is None:
             raise ValueError(f"Atribut '{attr_name}' tidak ditemukan di '{target_cls.name}'.")
-        rhs_j, _ = translate_expr(rhs, ctx)
+        rhs_j, rhs_t = translate_expr(rhs, ctx)
+        if not is_assignable(ctx.model, attr.type, rhs_t):
+            raise ValueError(f"Tipe nilai tidak cocok dengan atribut '{attr_name}'.")
         return f"{target_j}.{setter_name(attr_name)}({rhs_j});"
 
     # 10. Local variable assignment: [assign] <var> = <expr>
@@ -276,13 +298,24 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
         rhs_j, rhs_t = translate_expr(rhs, ctx)
         jvar = safe_ident(vname)
         if vname in ctx.vars:
+            if not is_assignable(ctx.model, ctx.vars[vname], rhs_t):
+                raise ValueError(f"Tipe nilai tidak cocok dengan variabel '{vname}'.")
             return f"{jvar} = {rhs_j};"
-        if rhs_t == VOID:
+        if rhs_t in (VOID, TypeRef("null")):
             raise ValueError(f"Tidak dapat menginferensi tipe variabel '{vname}'.")
         ctx.vars[vname] = rhs_t
         return f"{ctx.model.java_type(rhs_t)} {jvar} = {rhs_j};"
 
-    # 11. Operation invocation statement: <obj>.<op>(...)
+    # 11. Invoke an object operation explicitly
+    m_invoke = re.fullmatch(r"invoke\s+(.+)", s)
+    if m_invoke:
+        call = m_invoke.group(1).strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\(.*\)", call):
+            raise ValueError("Sintaks invoke harus berupa pemanggilan object.operation(...).")
+        call_j, _ = translate_expr(call, ctx)
+        return f"{call_j};"
+
+    # 12. Operation invocation statement: <obj>.<op>(...)
     if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\(.*\)", s):
         call_j, _ = translate_expr(s, ctx)
         return f"{call_j};"

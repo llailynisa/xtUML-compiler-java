@@ -1,6 +1,7 @@
 """Emitter: merangkai seluruh file Java dalam satu package (in-memory), lalu menulisnya ke disk bila diminta."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Union
@@ -29,16 +30,59 @@ def runtime_sources(package: str) -> Dict[str, str]:
     return out
 
 
+def _bundle_single_file(package: str, files: Dict[str, str]) -> str:
+    """Menggabungkan seluruh kode Java menjadi satu file Main.java yang valid."""
+    imports: set[str] = set()
+    bodies: List[str] = []
+
+    for filename, code in files.items():
+        lines = code.splitlines()
+        body_lines: List[str] = []
+
+        for line in lines:
+            stripped = line.strip()
+            if stripped.startswith("package "):
+                continue
+            elif stripped.startswith("import "):
+                imports.add(stripped)
+            else:
+                body_lines.append(line)
+
+        body = "\n".join(body_lines).strip()
+
+        # Hapus modifier 'public' pada deklarasi top-level selain Main.java
+        if filename != "Main.java":
+            body = re.sub(
+                r"^public\s+((?:abstract\s+|final\s+)?(?:class|enum|interface)\b)",
+                r"\1",
+                body,
+                flags=re.MULTILINE,
+            )
+
+        bodies.append(body)
+
+    header = [f"package {package};", ""]
+    if imports:
+        header.extend(sorted(imports))
+        header.append("")
+
+    return "\n".join(header) + "\n\n".join(bodies) + "\n"
+
+
 def generate_project(model: Model) -> GeneratedProject:
-    """Satu input model -> satu package Java terpadu (enum, class, relasi, state machine, runtime, Main)."""
+    """Satu input model -> satu file Main.java terpadu (enum, class, relasi, state machine, runtime, Main)."""
     proj = GeneratedProject(model.package)
+    raw_files: Dict[str, str] = {}
+
     for e in model.enums:
-        proj.files[f"{e.name}.java"] = enum_gen.generate_enum(model, e)
+        raw_files[f"{e.name}.java"] = enum_gen.generate_enum(model, e)
     for c in model.classes:
-        proj.files[f"{c.name}.java"] = class_gen.generate_class(model, c, proj.todos)
-    proj.files["ModelSetup.java"] = relation_gen.generate_model_setup(model)
-    proj.files["Main.java"] = main_gen.generate_main(model, proj.todos)
-    proj.files.update(runtime_sources(model.package))
+        raw_files[f"{c.name}.java"] = class_gen.generate_class(model, c, proj.todos)
+    raw_files["ModelSetup.java"] = relation_gen.generate_model_setup(model)
+    raw_files["Main.java"] = main_gen.generate_main(model, proj.todos)
+    raw_files.update(runtime_sources(model.package))
+
+    proj.files["Main.java"] = _bundle_single_file(model.package, raw_files)
     return proj
 
 
