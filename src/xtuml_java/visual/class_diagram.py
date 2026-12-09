@@ -1,7 +1,7 @@
 """Class Diagram: kelas (atribut/operasi), multiplicity, generalisasi, association class, dan kotak «enumeration»."""
 from __future__ import annotations
 
-from typing import Dict, List, Tuple
+from typing import Dict, List, Set, Tuple
 
 from ..ir.model import Model, Operation, TypeRef, XtClass
 from .layout import (CHAR_W, LINE_H, DrawList, Ellipse, Line, Point, Rect, Text, along, clip_to_rect,
@@ -10,7 +10,7 @@ from .layout import (CHAR_W, LINE_H, DrawList, Ellipse, Line, Point, Rect, Text,
 HDR_FILL = "#DCE9FF"
 ENUM_FILL = "#FFF1CC"
 ASSOC_FILL = "#E6F7E6"
-PAD = 10
+PAD = 12
 
 
 def type_label(t: TypeRef) -> str:
@@ -33,7 +33,7 @@ class _Box:
         self.sections = sections      # kompartemen berisi baris teks
         self.fill = fill
         lines = [t for t, _ in self.title] + [l for s in sections for l in s]
-        self.w = max(130.0, max((text_width(l) for l in lines), default=0) + 2 * PAD)
+        self.w = max(145.0, max((text_width(l) for l in lines), default=0) + 2 * PAD)
         self.hdr_h = len(title) * LINE_H + 10
         self.sec_h = [max(len(s), 1) * LINE_H + 8 for s in sections]
         self.h = self.hdr_h + sum(self.sec_h)
@@ -75,13 +75,28 @@ def _class_box(model: Model, c: XtClass, fill: str) -> _Box:
     return _Box(title, sections, fill)
 
 
+def _overlaps_any(box: _Box, others: List[_Box], pad: float = 24.0) -> bool:
+    for o in others:
+        if o is box:
+            continue
+        if (
+            box.x - pad < o.x + o.w
+            and box.x + box.w + pad > o.x
+            and box.y - pad < o.y + o.h
+            and box.y + box.h + pad > o.y
+        ):
+            return True
+    return False
+
+
 def build_class_diagram(model: Model) -> DrawList:
     assoc_names = {r.assoc_class for r in model.relationships if r.kind == "associative" and r.assoc_class}
     boxes: Dict[str, _Box] = {}
     for c in model.classes:
         boxes[c.name] = _class_box(model, c, ASSOC_FILL if c.name in assoc_names else HDR_FILL)
 
-    # edge untuk layout: generalisasi dulu (supertype di atas), lalu binary, lalu association class
+    # Susun kelas utama terlebih dahulu; association class ditempatkan dekat titik tengah relasinya
+    primary_sizes = {n: (b.w, b.h) for n, b in boxes.items() if n not in assoc_names}
     edges: List[Tuple[str, str]] = []
     for r in model.relationships:
         if r.kind == "generalization" and r.supertype:
@@ -89,18 +104,32 @@ def build_class_diagram(model: Model) -> DrawList:
     for r in model.relationships:
         if r.kind in ("binary", "associative"):
             edges.append((r.ends[0].class_name, r.ends[1].class_name))
-            if r.assoc_class:
-                edges += [(r.ends[0].class_name, r.assoc_class), (r.ends[1].class_name, r.assoc_class)]
-    pos = layered_layout({n: (b.w, b.h) for n, b in boxes.items()}, edges, h_gap=90, v_gap=150)
+
+    pos = layered_layout(primary_sizes, edges, h_gap=140, v_gap=190)
     for n, (x, y) in pos.items():
         boxes[n].x, boxes[n].y = x, y
 
+    placed: List[_Box] = [boxes[n] for n in pos]
+    max_right = max((b.x + b.w for b in placed), default=0.0)
+
+    # Tempatkan tiap association class di sisi kanan area utama sejajar titik tengah relasinya
+    for r in model.relationships:
+        if r.kind == "associative" and r.assoc_class and r.assoc_class in boxes:
+            ac = boxes[r.assoc_class]
+            a, b = boxes[r.ends[0].class_name], boxes[r.ends[1].class_name]
+            mid_y = (a.center[1] + b.center[1]) / 2
+            ac.x = max_right + 110
+            ac.y = mid_y - ac.h / 2
+            while _overlaps_any(ac, placed, pad=30.0):
+                ac.y += 40.0
+            placed.append(ac)
+
     dl = DrawList()
-
     deferred: List[tuple] = []
+    used_label_rects: List[Tuple[float, float, float, float]] = []
 
-    def defer(*args, **kw) -> None:
-        deferred.append((args, kw))
+    def defer(x: float, y: float, text: str, **kw) -> None:
+        deferred.append((x, y, text, kw))
 
     # ---- relasi (digambar dahulu agar berada di bawah kotak) ----------------------
     for r in model.relationships:
@@ -118,53 +147,65 @@ def build_class_diagram(model: Model) -> DrawList:
                 mx, my = (p_sub[0] + p_sup[0]) / 2, (p_sub[1] + p_sup[1]) / 2
                 defer(mx, my, r.rel_id, bold=True)
             continue
+
         a, b = boxes[r.ends[0].class_name], boxes[r.ends[1].class_name]
         if a is b:  # relasi refleksif: lengkung persegi di sisi kanan
             x, y = a.x + a.w, a.y + 20
-            pts = [(x, y), (x + 40, y), (x + 40, y + 40), (x, y + 40)]
+            pts = [(x, y), (x + 45, y), (x + 45, y + 45), (x, y + 45)]
             dl.add(Line(pts))
-            defer(x + 40, y + 20, r.rel_id, bold=True)
+            defer(x + 45, y + 22.5, r.rel_id, bold=True)
             continue
+
         pa, pb = a.edge_point(b.center), b.edge_point(a.center)
         dl.add(Line([pa, pb]))
         mid = ((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2)
+
         for end, p, q, sign in ((r.ends[0], pa, pb, 1), (r.ends[1], pb, pa, -1)):
-            ax, ay = along(p, q, 16)
+            ax, ay = along(p, q, 22)
             ox, oy = _side(p, q, str(end.multiplicity), sign)
             defer(ax + ox, ay + oy, str(end.multiplicity), bold=True)
             if end.phrase:
-                bx, by = along(p, q, min(70, max(34, _dist(p, q) * 0.3)))
+                bx, by = along(p, q, min(85, max(44, _dist(p, q) * 0.32)))
                 px, py = _side(p, q, end.phrase, sign)
                 defer(bx + px, by + py, end.phrase, italic=True, color="#555555")
+
         if r.assoc_class and r.assoc_class in boxes:
             ac = boxes[r.assoc_class]
-            acx = ac.x + ac.w / 2
-            if ac.y > mid[1]:       # association class di bawah garis relasi
-                route = [(acx, ac.y), (acx, mid[1]), mid]
-            elif ac.y + ac.h < mid[1]:
-                route = [(acx, ac.y + ac.h), (acx, mid[1]), mid]
-            else:
-                route = [ac.edge_point(mid), mid]
-            dl.add(Line(route, dash=True))
-            dl.add(Ellipse(mid[0] - 3, mid[1] - 3, 6, 6, "#333333", "#333333"))
+            ac_pt = ac.edge_point(mid)
+            elbow = (ac_pt[0] - 35 if ac_pt[0] > mid[0] else ac_pt[0] + 35, mid[1])
+            dl.add(Line([ac_pt, elbow, mid], dash=True))
+            dl.add(Ellipse(mid[0] - 3.5, mid[1] - 3.5, 7, 7, "#333333", "#333333"))
+
         defer(mid[0], mid[1], r.rel_id, bold=True)
 
     # ---- kotak kelas -----------------------------------------------------------------
     for b in boxes.values():
         b.draw(dl)
-    for args, kw in deferred:  # label digambar terakhir agar tidak tertutup kotak
-        dl.label(*args, **kw)
+
+    # ---- label dengan pencegahan tumpang tindih ringan -------------------------------
+    for x, y, text, kw in deferred:
+        w = text_width(text) + 6
+        h = LINE_H + 2
+        lx, ly = x, y
+        for _ in range(8):
+            rx0, ry0, rx1, ry1 = lx - w / 2, ly - h / 2, lx + w / 2, ly + h / 2
+            if not any(rx0 < ux1 and rx1 > ux0 and ry0 < uy1 and ry1 > uy0 for ux0, uy0, ux1, uy1 in used_label_rects):
+                break
+            ly += LINE_H + 2
+        used_label_rects.append((lx - w / 2, ly - h / 2, lx + w / 2, ly + h / 2))
+        dl.label(lx, ly, text, **kw)
 
     # ---- enumeration: baris di bawah diagram ---------------------------------------------
     if model.enums:
-        top = max((b.y + b.h for b in boxes.values()), default=0) + 70
+        top = max((b.y + b.h for b in boxes.values()), default=0) + 80
         x = 0.0
         for e in model.enums:
             eb = _Box([("«enumeration»", False), (e.name, True)], [list(e.values)], ENUM_FILL)
             eb.x, eb.y = x, top
             eb.draw(dl)
-            x += eb.w + 50
-    return dl.normalize()
+            x += eb.w + 60
+
+    return dl.normalize(margin=32)
 
 
 def _dist(p: Point, q: Point) -> float:
@@ -174,5 +215,5 @@ def _dist(p: Point, q: Point) -> float:
 def _side(p: Point, q: Point, text: str, sign: int) -> Point:
     """Offset tegak lurus garis p->q sehingga teks berada di samping garis (tidak menimpanya)."""
     ux, uy = perp(p, q, 1.0)
-    dist = 7 + abs(ux) * text_width(text) / 2 + abs(uy) * LINE_H / 2
+    dist = 9 + abs(ux) * text_width(text) / 2 + abs(uy) * LINE_H / 2
     return ux * dist * sign, uy * dist * sign

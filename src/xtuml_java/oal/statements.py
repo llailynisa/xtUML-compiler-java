@@ -17,7 +17,7 @@ from .expressions import OalContext, _ordered_arguments, _split_args, is_assigna
 
 
 def _parse_chain(chain_str: str, ctx: OalContext) -> Tuple[str, TypeRef, List[Tuple[str, XtClass, Optional[str]]]]:
-    """Mem-parse rantai navigasi seperti 'veh->R4[ParkingSession]' atau 'self->R1[contains]->R2[operated by]'."""
+    """Mem-parse rantai navigasi seperti 'veh->R4[ParkingSession]' atau 'self->LINE[R3]'."""
     parts = [p.strip() for p in chain_str.split("->")]
     if len(parts) < 2:
         raise ValueError(f"Rantai relasi tidak valid: {chain_str}")
@@ -27,14 +27,23 @@ def _parse_chain(chain_str: str, ctx: OalContext) -> Tuple[str, TypeRef, List[Tu
     hops: List[Tuple[str, XtClass, Optional[str]]] = []
 
     for seg in parts[1:]:
-        # Format: R4[ParkingSession] atau R1[contains] atau R1
         m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)(?:\[([^\]]+)\])?", seg)
         if not m:
             raise ValueError(f"Segmen relasi tidak valid: {seg}")
-        rel_id, qualifier = m.groups()
-        rel = ctx.model.get_relationship(rel_id)
+        head_tok, bracket_tok = m.groups()
+
+        # Dukung 2 gaya xtUML: R3[OrderLine] (relasi di depan) atau LINE[R3] (kelas di depan)
+        rel = ctx.model.get_relationship(head_tok)
+        qualifier: Optional[str] = bracket_tok
+        if rel is None and bracket_tok:
+            rel_alt = ctx.model.get_relationship(bracket_tok.strip())
+            if rel_alt is not None:
+                rel = rel_alt
+                qualifier = head_tok
+
         if rel is None:
-            raise ValueError(f"Relasi '{rel_id}' tidak ditemukan.")
+            raise ValueError(f"Relasi '{head_tok}' tidak ditemukan.")
+        rel_id = rel.rel_id
 
         cur_cls = ctx.model.class_of_ref(cur_type)
         phrase: Optional[str] = None
@@ -46,7 +55,6 @@ def _parse_chain(chain_str: str, ctx: OalContext) -> Tuple[str, TypeRef, List[Tu
             if target_cls is None:
                 raise ValueError(f"Generalisasi '{rel_id}' memerlukan nama kelas target di dalam [...].")
         else:
-            # Cek apakah qualifier adalah nama kelas (mis. ParkingSession) atau phrase (mis. 'contains')
             if qualifier:
                 q = qualifier.strip().strip("'\"")
                 by_cls = ctx.model.resolve_class(q)
@@ -55,10 +63,8 @@ def _parse_chain(chain_str: str, ctx: OalContext) -> Tuple[str, TypeRef, List[Tu
                 else:
                     phrase = q
 
-            # Tentukan target_cls jika belum dikunci oleh qualifier
             if target_cls is None:
                 if cur_cls and rel.assoc_class == cur_cls.name:
-                    # Navigasi dari association class ke salah satu ujung
                     for end in rel.ends:
                         if phrase is None or end.phrase == phrase:
                             target_cls = ctx.model.get_class(end.class_name)
@@ -135,13 +141,50 @@ def _emit_navigation(
     return f"{jtype} {jvar} = {cur_expr};"
 
 
+def _build_event_expr(cls_ref: str, ev_name: str, args_raw: str, ctx: OalContext) -> str:
+    ev_owner = ctx.model.resolve_class(cls_ref)
+    if ev_owner is None or ev_owner.state_machine is None:
+        raise ValueError(f"Event '{cls_ref}:{ev_name}' tidak ditemukan pada state machine.")
+    event_def = ev_owner.state_machine.event(ev_name)
+    if event_def is None:
+        raise ValueError(f"Event '{cls_ref}:{ev_name}' tidak ditemukan pada state machine.")
+    raw_parts = _ordered_arguments(
+        _split_args(args_raw),
+        [param.name for param in event_def.params],
+    )
+    if not event_def.params:
+        return f'new Event("{ev_name}")'
+    kv_items: List[str] = []
+    for param, raw_value in zip(event_def.params, raw_parts):
+        vj, value_type = translate_expr(raw_value, ctx)
+        if not is_assignable(ctx.model, param.type, value_type):
+            raise ValueError(f"Tipe argumen untuk event '{param.name}' tidak cocok.")
+        kv_items.append(f'"{param.name}", {vj}')
+    return f'Event.of("{ev_name}", {", ".join(kv_items)})'
+
+
 def translate_single_statement(stmt: str, ctx: OalContext) -> str:
     """Menerjemahkan satu statement OAL (tanpa blok if/for) ke satu baris statement Java."""
     s = stmt.strip()
     if s.endswith(";"):
         s = s[:-1].strip()
 
-    # 1. create object instance <var> of <KEY_LETTERS_OR_CLASS>
+    # 1a. create event instance <ev_var> of <ClassOrKey>:<Event>[(p1: v1, ...)]
+    m_create_ev = re.fullmatch(
+        r"create\s+event\s+instance\s+([A-Za-z_][A-Za-z0-9_]*)\s+of\s+([A-Za-z_][A-Za-z0-9_]*):([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?",
+        s,
+    )
+    if m_create_ev:
+        vname, cls_ref, ev_name, args_raw = m_create_ev.groups()
+        ev_expr = _build_event_expr(cls_ref, ev_name, args_raw or "", ctx)
+        jvar = safe_ident(vname)
+        tref = TypeRef("event_ref", ev_name)
+        if vname in ctx.vars:
+            return f"{jvar} = {ev_expr};"
+        ctx.vars[vname] = tref
+        return f"Event {jvar} = {ev_expr};"
+
+    # 1b. create object instance <var> of <KEY_LETTERS_OR_CLASS>
     m_create = re.fullmatch(r"create\s+object\s+instance\s+([A-Za-z_][A-Za-z0-9_]*)\s+of\s+([A-Za-z_][A-Za-z0-9_]*)", s)
     if m_create:
         vname, cls_ref = m_create.groups()
@@ -233,33 +276,39 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
         card, vname, chain_str, where_raw = m_sel_rel.groups()
         return _emit_navigation(card, vname, chain_str.strip(), where_raw, ctx)
 
-    # 7. generate <ClassOrKey>:<Event>(p1: v1, ...) to <target>
+    # 7a. generate <ClassOrKey>:<Event>[(p1: v1, ...)] to <target> [for <delay>]
     m_gen = re.fullmatch(
-        r"generate\s+([A-Za-z_][A-Za-z0-9_]*):([A-Za-z_][A-Za-z0-9_]*)\((.*)\)\s+to\s+([A-Za-z_][A-Za-z0-9_]*)",
+        r"generate\s+([A-Za-z_][A-Za-z0-9_]*):([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?\s+to\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+for\s+(.+))?",
         s,
     )
     if m_gen:
-        cls_ref, ev_name, args_raw, target_var = m_gen.groups()
-        ev_owner = ctx.model.resolve_class(cls_ref)
-        if ev_owner is None or ev_owner.state_machine is None:
-            raise ValueError(f"Event '{cls_ref}:{ev_name}' tidak ditemukan pada state machine.")
-        event_def = ev_owner.state_machine.event(ev_name)
-        if event_def is None:
-            raise ValueError(f"Event '{cls_ref}:{ev_name}' tidak ditemukan pada state machine.")
+        cls_ref, ev_name, args_raw, target_var, delay_raw = m_gen.groups()
+        ev_expr = _build_event_expr(cls_ref, ev_name, args_raw or "", ctx)
         target_j, _ = translate_expr(target_var, ctx)
-        raw_parts = _ordered_arguments(
-            _split_args(args_raw),
-            [param.name for param in event_def.params],
-        )
-        if not event_def.params:
-            return f'Runtime.generate({target_j}, new Event("{ev_name}"));'
-        kv_items: List[str] = []
-        for param, raw_value in zip(event_def.params, raw_parts):
-            vj, value_type = translate_expr(raw_value, ctx)
-            if not is_assignable(ctx.model, param.type, value_type):
-                raise ValueError(f"Tipe argumen untuk event '{param.name}' tidak cocok.")
-            kv_items.append(f'"{param.name}", {vj}')
-        return f'Runtime.generate({target_j}, Event.of("{ev_name}", {", ".join(kv_items)}));'
+        if delay_raw:
+            delay_j, delay_t = translate_expr(delay_raw, ctx)
+            if delay_t.kind not in ("integer", "real"):
+                raise ValueError("Durasi 'for' pada generate harus bertipe numerik.")
+            return f"Runtime.generateDelayed({target_j}, {ev_expr}, {delay_j});"
+        return f"Runtime.generate({target_j}, {ev_expr});"
+
+    # 7b. generate <event_var> to <target> [for <delay>]
+    m_gen_var = re.fullmatch(
+        r"generate\s+([A-Za-z_][A-Za-z0-9_]*)\s+to\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+for\s+(.+))?",
+        s,
+    )
+    if m_gen_var:
+        ev_var, target_var, delay_raw = m_gen_var.groups()
+        ev_j, ev_t = translate_expr(ev_var, ctx)
+        if ev_t.kind != "event_ref":
+            raise ValueError(f"Variabel '{ev_var}' bukan referensi event (event_ref).")
+        target_j, _ = translate_expr(target_var, ctx)
+        if delay_raw:
+            delay_j, delay_t = translate_expr(delay_raw, ctx)
+            if delay_t.kind not in ("integer", "real"):
+                raise ValueError("Durasi 'for' pada generate harus bertipe numerik.")
+            return f"Runtime.generateDelayed({target_j}, {ev_j}, {delay_j});"
+        return f"Runtime.generate({target_j}, {ev_j});"
 
     # 8. return [<expr>]
     if s == "return":

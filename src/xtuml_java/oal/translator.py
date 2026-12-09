@@ -67,14 +67,14 @@ def translate_action(
 ) -> ActionResult:
     """Menerjemahkan daftar baris OAL menjadi ActionResult(lines, todos)."""
     ctx = OalContext(
-        model=model,
-        cls=cls,
-        return_type=return_type,
-        vars=dict(params) if params else {},
-        has_rcvd_evt=(kind == "state"),
-        event_params=dict(params) if (kind == "state" and params) else {},
-    )
-
+            model=model,
+            cls=cls,
+            return_type=return_type,
+            vars=dict(params) if params else {},
+            param_names=set(params.keys()) if (kind == "operation" and params) else set(),
+            has_rcvd_evt=(kind == "state"),
+            event_params=dict(params) if (kind == "state" and params) else {},
+        )
     out_lines: List[str] = []
     todos: List[str] = []
     cur_indent = indent

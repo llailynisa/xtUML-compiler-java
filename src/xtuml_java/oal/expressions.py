@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from ..ir.model import (
     BOOLEAN,
@@ -25,6 +25,7 @@ class OalContext:
     cls: Optional[XtClass] = None
     return_type: TypeRef = VOID
     vars: Dict[str, TypeRef] = field(default_factory=dict)
+    param_names: Set[str] = field(default_factory=set)
     selected_type: Optional[TypeRef] = None
     has_rcvd_evt: bool = False
     event_params: Dict[str, TypeRef] = field(default_factory=dict)
@@ -35,6 +36,7 @@ class OalContext:
             cls=self.cls,
             return_type=self.return_type,
             vars=dict(self.vars),
+            param_names=set(self.param_names),
             selected_type=self.selected_type,
             has_rcvd_evt=self.has_rcvd_evt,
             event_params=dict(self.event_params),
@@ -45,7 +47,7 @@ def is_assignable(model: Model, expected: TypeRef, actual: TypeRef) -> bool:
     if expected == actual:
         return True
     if actual.kind == "null":
-        return expected.kind in ("string", "enum", "inst_ref", "inst_ref_set")
+        return expected.kind in ("string", "enum", "inst_ref", "inst_ref_set", "event_ref")
     if expected.kind == "real" and actual.kind == "integer":
         return True
     if expected.kind == "inst_ref" and actual.kind == "inst_ref":
@@ -103,13 +105,11 @@ def _split_top_level(expr: str, operators: Tuple[str, ...]) -> Optional[Tuple[st
                 plen = len(op)
                 start = i - plen + 1
                 if start >= 0 and expr[start : i + 1] == op:
-                    # Pastikan operator kata (and/or) memiliki batas kata
                     if op.isalpha():
                         before_ok = start == 0 or not (expr[start - 1].isalnum() or expr[start - 1] == "_")
                         after_ok = (i + 1 == len(expr)) or not (expr[i + 1].isalnum() or expr[i + 1] == "_")
                         if not (before_ok and after_ok):
                             continue
-                    # Hindari memecah == atau != saat mencari =
                     if op in ("<", ">") and i + 1 < len(expr) and expr[i + 1] == "=":
                         continue
                     if op in ("+", "-"):
@@ -406,7 +406,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             ret_t = op_def.return_type if op_def else VOID
             return f"{target_java}.{op_name}({', '.join(args_j)})", ret_t
 
-    # 14. Member access: self.attr, selected.attr, rcvd_evt.param, var.attr
+    # 14. Member access: self.attr, selected.attr, rcvd_evt.param, param.name, var.attr
     m_member = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)", e)
     if m_member:
         obj_name, member = m_member.groups()
@@ -417,6 +417,13 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             jtype = ctx.model.java_type(ptype, boxed=True) if ptype != VOID else "Object"
             return f"(({jtype}) rcvd_evt.get(\"{member}\"))", ptype
 
+        if obj_name == "param":
+            if ctx.has_rcvd_evt or not ctx.param_names:
+                raise ValueError("param.<nama> hanya tersedia di dalam operasi yang memiliki parameter.")
+            if member not in ctx.param_names:
+                raise ValueError(f"Parameter '{member}' tidak ditemukan pada operasi ini.")
+            return _resolve_target(member, ctx)
+
         target_java, target_type = _resolve_target(obj_name, ctx)
         target_cls = ctx.model.class_of_ref(target_type)
         if target_cls is None:
@@ -426,7 +433,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             raise ValueError(f"Atribut '{member}' tidak ditemukan pada kelas '{target_cls.name}'.")
         return f"{target_java}.{getter_name(member)}()", attr.type
 
-    # 15. Simple identifier: self, selected, atau variabel lokal/parameter
+    # 15. Simple identifier: self, selected, sender, atau variabel lokal/parameter
     if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", e):
         return _resolve_target(e, ctx)
 
@@ -442,6 +449,10 @@ def _resolve_target(name: str, ctx: OalContext) -> Tuple[str, TypeRef]:
         if ctx.selected_type is None:
             raise ValueError("'selected' hanya tersedia di dalam klausa where.")
         return "selected", ctx.selected_type
+    if name == "sender":
+        if not ctx.has_rcvd_evt:
+            raise ValueError("'sender' hanya tersedia di dalam state action.")
+        return "Runtime.sender()", TypeRef("inst_ref", "XtumlObject")
     if name in ctx.vars:
         return safe_ident(name), ctx.vars[name]
     raise ValueError(f"Variabel '{name}' belum dideklarasikan.")

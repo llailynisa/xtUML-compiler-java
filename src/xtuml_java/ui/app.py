@@ -1,11 +1,11 @@
 """Aplikasi desktop Tkinter (Clean Light Modern): editor JSON -> compile -> pratinjau -> Simpan/Export."""
 from __future__ import annotations
-from ..generator.emitter import RUNTIME_FILES, GeneratedProject, generate_project, write_project
+
 import traceback
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence
 
 from ..generator.emitter import GeneratedProject, generate_project, write_project
 from ..ir.model import Model
@@ -22,10 +22,317 @@ from .panels import (
     JavaPreviewPanel,
     JsonEditorPanel,
     StateDiagramPanel,
+    get_mono_family,
     get_ui_family,
 )
 
-EXAMPLE_PATH = Path(__file__).resolve().parents[3] / "models" / "parking_gate.json"
+
+class JsonRulesDialog(tk.Toplevel):
+    """Jendela panduan Aturan Format JSON & Sintaks OAL."""
+
+    def __init__(self, master: tk.Misc) -> None:
+        super().__init__(master)
+        self.title("Aturan Format JSON — xtuml2java")
+        self.geometry("820x680")
+        self.minsize(680, 520)
+        self.configure(bg=PALETTE["bg_app"])
+        self.transient(master)
+
+        ui_font = get_ui_family(self)
+        mono_font = get_mono_family(self)
+
+        # Header
+        header = tk.Frame(self, bg=PALETTE["bg_card"], padx=20, pady=14)
+        header.pack(fill="x")
+        tk.Label(
+            header,
+            text="Aturan Format JSON & Sintaks OAL",
+            bg=PALETTE["bg_card"],
+            fg=PALETTE["text_primary"],
+            font=(ui_font, 13, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            header,
+            text="Compiler bersifat ketat: field wajib harus ada, dan setiap referensi (class, state, event, relasi, enum) harus terdefinisi.",
+            bg=PALETTE["bg_card"],
+            fg=PALETTE["text_secondary"],
+            font=(ui_font, 9),
+            wraplength=760,
+            justify="left",
+        ).pack(anchor="w", pady=(4, 0))
+
+        tk.Frame(self, height=1, bg=PALETTE["border"]).pack(fill="x")
+
+        # Scrollable body
+        container = tk.Frame(self, bg=PALETTE["bg_app"])
+        container.pack(fill="both", expand=True)
+
+        canvas = tk.Canvas(container, bg=PALETTE["bg_app"], highlightthickness=0)
+        scrollbar = ttk.Scrollbar(container, orient="vertical", command=canvas.yview)
+        body = tk.Frame(canvas, bg=PALETTE["bg_app"], padx=20, pady=16)
+
+        body.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        win_id = canvas.create_window((0, 0), window=body, anchor="nw")
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win_id, width=e.width))
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # Dukungan scroll dengan mouse wheel
+        def _on_wheel(event: tk.Event) -> None:
+            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+        canvas.bind_all("<MouseWheel>", _on_wheel)
+        self.bind("<Destroy>", lambda _e: canvas.unbind_all("<MouseWheel>"))
+
+        # Helper builder konten
+        def add_section(title: str) -> tk.Frame:
+            card = tk.Frame(
+                body,
+                bg=PALETTE["bg_card"],
+                highlightthickness=1,
+                highlightbackground=PALETTE["border"],
+                padx=16,
+                pady=14,
+            )
+            card.pack(fill="x", pady=(0, 12))
+            tk.Label(
+                card,
+                text=title,
+                bg=PALETTE["bg_card"],
+                fg=PALETTE["accent"],
+                font=(ui_font, 11, "bold"),
+            ).pack(anchor="w", pady=(0, 8))
+            return card
+
+        def add_text(parent: tk.Frame, text: str, bold: bool = False) -> None:
+            tk.Label(
+                parent,
+                text=text,
+                bg=PALETTE["bg_card"],
+                fg=PALETTE["text_primary"] if bold else PALETTE["text_secondary"],
+                font=(ui_font, 9, "bold" if bold else "normal"),
+                wraplength=730,
+                justify="left",
+            ).pack(anchor="w", pady=(0, 4))
+
+        def add_code(parent: tk.Frame, code: str) -> None:
+            box = tk.Frame(
+                parent,
+                bg=PALETTE["bg_subtle"],
+                highlightthickness=1,
+                highlightbackground=PALETTE["border"],
+                padx=12,
+                pady=8,
+            )
+            box.pack(fill="x", pady=(4, 8))
+            tk.Label(
+                box,
+                text=code.strip(),
+                bg=PALETTE["bg_subtle"],
+                fg=PALETTE["text_primary"],
+                font=(mono_font, 9),
+                justify="left",
+                anchor="w",
+            ).pack(anchor="w")
+
+        def add_table(parent: tk.Frame, headers: Sequence[str], rows: Sequence[Sequence[str]], widths: Sequence[int]) -> None:
+                    tbl = tk.Frame(parent, bg=PALETTE["border"], padx=1, pady=1)
+                    tbl.pack(fill="x", pady=(4, 8))
+                    last_col = len(headers) - 1
+
+                    def _bind_wrap(lbl: tk.Label) -> None:
+                        lbl.bind(
+                            "<Configure>",
+                            lambda e, widget=lbl: widget.configure(wraplength=max(50, e.width - 20)),
+                        )
+
+                    for col_idx, h in enumerate(headers):
+                        hdr_lbl = tk.Label(
+                            tbl,
+                            text=h,
+                            bg=PALETTE["bg_subtle"],
+                            fg=PALETTE["text_primary"],
+                            font=(ui_font, 9, "bold"),
+                            anchor="w",
+                            justify="left",
+                            padx=10,
+                            pady=6,
+                        )
+                        hdr_lbl.grid(row=0, column=col_idx, sticky="nsew", padx=(0, 1), pady=(0, 1))
+                        _bind_wrap(hdr_lbl)
+
+                    for row_idx, row in enumerate(rows, start=1):
+                        for col_idx, val in enumerate(row):
+                            cell_lbl = tk.Label(
+                                tbl,
+                                text=val,
+                                bg=PALETTE["bg_card"],
+                                fg=PALETTE["text_secondary"],
+                                font=(mono_font if col_idx == 0 else ui_font, 9),
+                                anchor="nw",
+                                justify="left",
+                                padx=10,
+                                pady=5,
+                            )
+                            cell_lbl.grid(row=row_idx, column=col_idx, sticky="nsew", padx=(0, 1), pady=(0, 1))
+                            _bind_wrap(cell_lbl)
+
+                    for col_idx, w in enumerate(widths):
+                        tbl.columnconfigure(
+                            col_idx,
+                            minsize=w * 7,
+                            weight=1 if col_idx == last_col else 0,
+                        )       
+                 # 1. Struktur Utama
+        s1 = add_section("1. Struktur Utama JSON")
+        add_table(
+            s1,
+            ["Field", "Tipe", "Wajib", "Keterangan"],
+            [
+                ["package", "string", "Ya", "Nama package Java hasil compile"],
+                ["enums", "array", "Tidak", "Daftar enum yang bisa dipakai sebagai tipe atribut"],
+                ["classes", "array", "Ya", "Daftar class dalam domain model"],
+                ["relationships", "array", "Ya", "Daftar relasi antar class"],
+                ["scenario", "array of string", "Tidak", "Baris OAL yang dijalankan saat simulasi (Main)"],
+            ],
+            [16, 16, 8, 44],
+        )
+
+        # 2. Enum
+        s2 = add_section("2. Enum")
+        add_code(s2, '{ "name": "SlotStatus", "values": ["FREE", "OCCUPIED"] }')
+        add_text(s2, "• Dipakai sebagai tipe atribut dengan format enum:SlotStatus.")
+        add_text(s2, "• Nilainya ditulis di OAL sebagai SlotStatus::FREE.")
+
+        # 3. Class, Atribut, Operasi, State Machine
+        s3 = add_section("3. Class, Atribut, Operasi & State Machine")
+        add_table(
+            s3,
+            ["Field", "Tipe", "Wajib", "Keterangan"],
+            [
+                ["name", "string", "Ya", "Nama class (PascalCase)"],
+                ["key_letters", "string", "Ya", "Singkatan unik, dipakai di OAL (create object instance x of KEY;)"],
+                ["is_abstract", "boolean", "Ya", "true = tidak bisa dibuat instance-nya secara langsung"],
+                ["attributes", "array", "Ya", "Boleh kosong []"],
+                ["operations", "array", "Ya", "Boleh kosong []"],
+                ["state_machine", "object", "Tidak", "Hanya untuk class aktif (punya siklus hidup / state machine)"],
+            ],
+            [16, 14, 8, 46],
+        )
+
+        add_text(s3, "Atribut & Tipe yang Diterima:", bold=True)
+        add_code(s3, '{ "name": "capacity", "type": "integer" }')
+        add_table(
+            s3,
+            ["Tipe", "Penulisan", "Contoh"],
+            [
+                ["Teks", "string", '"type": "string"'],
+                ["Bilangan bulat", "integer", '"type": "integer"'],
+                ["Boolean", "boolean", '"type": "boolean"'],
+                ["Enum", "enum:NamaEnum", '"type": "enum:SlotStatus"'],
+                ["Referensi instance", "inst_ref:KEY", '"type": "inst_ref:VEH"'],
+            ],
+            [22, 24, 38],
+        )
+        add_text(s3, "Catatan: Tipe unique_id, decimal, date, dan int tidak diterima. Tipe real belum diuji.")
+
+        add_text(s3, "Operasi:", bold=True)
+        add_code(
+            s3,
+            """{
+  "name": "hasStock",
+  "params": [ { "name": "qty", "type": "integer" } ],
+  "return_type": "boolean",
+  "is_abstract": false,
+  "body": [ "return (self.stock >= param.qty);" ]
+}""",
+        )
+        add_text(s3, "• return_type: void, boolean, atau integer.")
+        add_text(s3, "• body adalah array string, satu elemen per baris OAL.")
+        add_text(s3, "• Operasi abstrak memakai \"is_abstract\": true dan \"body\": []. Subclass menimpanya dengan nama yang sama.")
+
+        add_text(s3, "State Machine:", bold=True)
+        add_code(
+            s3,
+            """"state_machine": {
+  "initial": "Off",
+  "states": [ { "name": "Off", "action": ["self.isOn = false;"] } ],
+  "events": [ { "name": "Toggle", "params": [] } ],
+  "transitions": [ { "source": "Off", "event": "Toggle", "target": "On" } ]
+}""",
+        )
+        add_text(s3, "• initial harus nama state yang ada di states; action dijalankan saat memasuki state.")
+        add_text(s3, "• Setiap event, source, dan target pada transitions harus terdaftar di events dan states.")
+        add_text(s3, "• Tidak ada guard pada transisi. Pengecekan kondisi ditulis dengan if di dalam action lalu memicu event berbeda.")
+
+        # 4. Relasi
+        s4 = add_section("4. Relasi")
+        add_text(s4, "Semua relasi memiliki rel_id (unik) dan kind. Nilai multiplicity valid: 1, 0..1, 0..*, 1..*.")
+        add_code(
+            s4,
+            """// binary (tepat 2 elemen ends)
+{
+  "rel_id": "R1", "kind": "binary",
+  "ends": [
+    { "class_name": "ParkingLot", "multiplicity": "1", "phrase": "contains" },
+    { "class_name": "ParkingSlot", "multiplicity": "0..*", "phrase": "is in" }
+  ]
+}
+
+// associative: sama seperti binary, ditambah "assoc_class": "NamaClassAsosiasi"
+
+// generalization: memakai supertype dan subtypes (minimal 1), tanpa ends
+{ "rel_id": "R5", "kind": "generalization", "supertype": "Gate", "subtypes": ["EntryGate", "ExitGate"] }""",
+        )
+
+        # 5. Scenario (OAL)
+        s5 = add_section("5. Scenario & Sintaks OAL")
+        add_code(
+            s5,
+            """create object instance lot of LOT;
+lot.name = "Central";
+relate lot to slot across R1;
+relate ord to prod across R3 using line;
+generate Payment:Authorize() to pay;""",
+        )
+        add_text(s5, "• Variabel harus dibuat lebih dulu dengan create object instance atau select.")
+        add_text(s5, "• Class abstrak tidak bisa diinstansiasi; buat instance dari subclass konkret (misalnya CARD, bukan PAY).")
+        add_text(s5, "• Event ke diri sendiri (to self) diproses lebih dulu daripada event dari luar.")
+        add_text(s5, "• Event yang tidak punya transisi pada state saat ini diabaikan dengan log [IGNORED].")
+
+        # 6. Yang Divalidasi Compiler
+        s6 = add_section("6. Pemeriksaan & Validasi Compiler")
+        add_table(
+            s6,
+            ["Pemeriksaan", "Hasil"],
+            [
+                ["Tipe atribut tidak dikenal", "ERROR"],
+                ["key_letters atau rel_id ganda", "ERROR"],
+                ["Class di ends, subtype, atau assoc_class tidak ada", "ERROR"],
+                ["Enum dipakai tapi tidak didefinisikan", "ERROR"],
+                ["initial, source, target, atau event transisi tidak ada", "ERROR"],
+                ["Multiplicity tidak valid (selain 1, 0..1, 0..*, 1..*)", "ERROR"],
+                ["Instansiasi class abstrak / variabel belum dibuat", "ERROR"],
+                ["Relasi, atribut, atau event tidak ada di OAL", "ERROR / TODO"],
+            ],
+            [62, 22],
+        )
+
+        # 7. Keterbatasan yang Diketahui
+        s7 = add_section("7. Keterbatasan yang Diketahui")
+        add_text(s7, "• Field JSON yang tidak dikenal (misalnya salah ketik state_machin) diabaikan tanpa peringatan.")
+        add_text(s7, "• State yang tidak punya transisi masuk (tidak terjangkau) tidak diberi peringatan.")
+        add_text(s7, "• Tipe real dan event dengan parameter belum diuji secara menyeluruh.")
+        add_text(s7, "• Nama class, atribut, atau state yang sama dengan keyword Java belum diuji.")
+
+        # Footer action bar
+        tk.Frame(self, height=1, bg=PALETTE["border"]).pack(fill="x")
+        footer = tk.Frame(self, bg=PALETTE["bg_card"], padx=20, pady=10)
+        footer.pack(fill="x")
+
+        ttk.Button(footer, text="Tutup", style="Primary.TButton", command=self.destroy).pack(side="right")
 
 
 class XtumlApp(tk.Tk):
@@ -40,10 +347,10 @@ class XtumlApp(tk.Tk):
         self.project: Optional[GeneratedProject] = None
         self.class_dl: Optional[DrawList] = None
         self.state_dls: Dict[str, DrawList] = {}
+        self._rules_win: Optional[JsonRulesDialog] = None
 
         self._configure_styles()
         self._build()
-        self.load_example(silent=True)
 
     # ------------------------------------------------------------------ Tema & Styling
     def _configure_styles(self) -> None:
@@ -54,7 +361,6 @@ class XtumlApp(tk.Tk):
         ui_font = get_ui_family(self)
         style.configure(".", font=(ui_font, 9), background=PALETTE["bg_app"], foreground=PALETTE["text_primary"])
 
-        # Tombol Primer (Indigo)
         style.configure(
             "Primary.TButton",
             font=(ui_font, 9, "bold"),
@@ -69,7 +375,6 @@ class XtumlApp(tk.Tk):
             foreground=[("disabled", "#EFF6FF")],
         )
 
-        # Tombol Sekunder / Toolbar
         style.configure(
             "Subtle.TButton",
             font=(ui_font, 9),
@@ -87,7 +392,6 @@ class XtumlApp(tk.Tk):
             foreground=[("disabled", PALETTE["text_muted"])],
         )
 
-        # Notebook & Tabs
         style.configure("Modern.TNotebook", background=PALETTE["bg_app"], borderwidth=0, tabmargins=(0, 0, 0, 0))
         style.configure(
             "Modern.TNotebook.Tab",
@@ -103,7 +407,6 @@ class XtumlApp(tk.Tk):
             foreground=[("selected", PALETTE["accent"]), ("active", PALETTE["text_primary"])],
         )
 
-        # Treeview Error Panel
         style.configure(
             "Treeview",
             font=(ui_font, 9),
@@ -122,7 +425,6 @@ class XtumlApp(tk.Tk):
             padding=(8, 6),
         )
 
-        # PanedWindow sash
         style.configure("TPanedwindow", background=PALETTE["bg_app"])
         style.configure("Sash", sashthickness=6, sashrelief="flat", background=PALETTE["bg_app"])
 
@@ -130,11 +432,9 @@ class XtumlApp(tk.Tk):
     def _build(self) -> None:
         ui_font = get_ui_family(self)
 
-        # Top Header Bar
         topbar = tk.Frame(self, bg=PALETTE["bg_card"], padx=16, pady=10)
         topbar.pack(fill="x")
 
-        # Brand title
         brand = tk.Frame(topbar, bg=PALETTE["bg_card"])
         brand.pack(side="left")
         tk.Label(
@@ -171,18 +471,16 @@ class XtumlApp(tk.Tk):
         )
         self.btn_exp_all.pack(side="left", padx=(3, 0))
 
-        # Action group tengah: Buka, Contoh, Compile
+        # Action group tengah: Buka JSON, Aturan JSON, Compile
         center_actions = tk.Frame(topbar, bg=PALETTE["bg_card"])
         center_actions.pack(side="right", padx=(0, 18))
 
         ttk.Button(center_actions, text="Buka JSON…", style="Subtle.TButton", command=self.open_json).pack(side="left", padx=3)
-        ttk.Button(center_actions, text="Muat Contoh Parkir", style="Subtle.TButton", command=self.load_example).pack(side="left", padx=3)
+        ttk.Button(center_actions, text="Aturan JSON", style="Subtle.TButton", command=self.show_json_rules).pack(side="left", padx=3)
         ttk.Button(center_actions, text="▶  Compile", style="Primary.TButton", command=self.compile).pack(side="left", padx=(10, 0))
 
-        # Garis pemisah header
         tk.Frame(self, height=1, bg=PALETTE["border"]).pack(fill="x")
 
-        # Main Workspace (Split Pane)
         workspace = tk.Frame(self, bg=PALETTE["bg_app"], padx=14, pady=12)
         workspace.pack(fill="both", expand=True)
 
@@ -208,7 +506,6 @@ class XtumlApp(tk.Tk):
         self.tabs.add(self.java_panel, text="  Kode Java  ")
         self.tabs.add(self.error_panel, text="  Log & Error  ")
 
-        # Bottom Status Bar dengan Badge Indikator
         tk.Frame(self, height=1, bg=PALETTE["border"]).pack(fill="x", side="bottom")
         statusbar = tk.Frame(self, bg=PALETTE["bg_card"], padx=14, pady=6)
         statusbar.pack(fill="x", side="bottom")
@@ -225,7 +522,7 @@ class XtumlApp(tk.Tk):
         )
         self.badge_lbl.pack(side="left", padx=(0, 10))
 
-        self.status = tk.StringVar(value="Muat model JSON lalu tekan Compile (Ctrl+Enter).")
+        self.status = tk.StringVar(value="Buka model JSON atau tempel kode JSON lalu tekan Compile (Ctrl+Enter).")
         tk.Label(
             statusbar,
             textvariable=self.status,
@@ -262,6 +559,13 @@ class XtumlApp(tk.Tk):
             b.configure(state=st)
 
     # ------------------------------------------------------------------ Aksi
+    def show_json_rules(self) -> None:
+        if self._rules_win is not None and self._rules_win.winfo_exists():
+            self._rules_win.lift()
+            self._rules_win.focus_force()
+            return
+        self._rules_win = JsonRulesDialog(self)
+
     def open_json(self) -> None:
         path = filedialog.askopenfilename(title="Buka model JSON", filetypes=[("JSON", "*.json"), ("Semua berkas", "*.*")])
         if not path:
@@ -271,15 +575,6 @@ class XtumlApp(tk.Tk):
             self._set_status(f"Berkas dimuat: {path}", "info")
         except OSError as ex:
             messagebox.showerror("Gagal membuka berkas", str(ex))
-
-    def load_example(self, silent: bool = False) -> None:
-        try:
-            self.editor.set_text(EXAMPLE_PATH.read_text(encoding="utf-8"))
-            if not silent:
-                self._set_status("Contoh Automated Parking Gate System dimuat.", "info")
-        except OSError:
-            if not silent:
-                messagebox.showwarning("Contoh tidak ditemukan", f"Tidak dapat membaca {EXAMPLE_PATH}")
 
     def compile(self) -> None:
         """Pipa kompilasi in-memory. Tidak menulis apa pun ke disk."""
@@ -303,12 +598,23 @@ class XtumlApp(tk.Tk):
             traceback.print_exc()
             return
 
+        if self.project.todos:
+            oal_errors = list(result.errors)
+            for todo in self.project.todos:
+                if ": " in todo:
+                    loc, detail = todo.split(": ", 1)
+                else:
+                    loc, detail = "oal", todo
+                oal_errors.append(ModelValidationError(loc, detail, severity="error"))
+            self._show_failure(oal_errors)
+            return
+
         self.class_panel.show(self.class_dl)
         self.state_panel.set_diagrams(self.state_dls)
         self.java_panel.set_files(self.project.files, preferred="Main.java")
         self.error_panel.show_errors(
             result.errors,
-            self.project.todos,
+            [],
             f"Compile berhasil: {len(self.project.files)} file Java, {len(self.state_dls)} state diagram.",
         )
         self._set_actions(True)
@@ -317,11 +623,6 @@ class XtumlApp(tk.Tk):
             "ok",
         )
         self.tabs.select(self.class_panel)
-
-        # ... di dalam method compile():
-        runtime_names = {f"{name}.java" for name in RUNTIME_FILES}
-        generated_only = {k: v for k, v in self.project.files.items() if k not in runtime_names}
-        self.java_panel.set_files(generated_only, preferred="Main.java")
 
     def _show_failure(self, errors: List[ModelValidationError]) -> None:
         self.class_panel.show(None)
@@ -343,11 +644,11 @@ class XtumlApp(tk.Tk):
         except OSError as ex:
             messagebox.showerror("Gagal menyimpan", str(ex))
             return
-        self._set_status(f"{len(written)} file .java disimpan di {written[0].parent}", "ok")
+        self._set_status(f"File {written[0].name} disimpan di {written[0].parent}", "ok")
         messagebox.showinfo(
             "Tersimpan",
-            f"{len(written)} file disimpan di:\n{written[0].parent}\n\n"
-            f"Kompilasi: javac {written[0].parent.name}/*.java\nJalankan: java {self.project.package}.Main",
+            f"File disimpan di:\n{written[0]}\n\n"
+            f"Kompilasi: javac {written[0].parent.name}/Main.java\nJalankan: java {self.project.package}.Main",
         )
 
     def export_active(self) -> None:

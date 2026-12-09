@@ -1,0 +1,667 @@
+{
+  "package": "shop",
+  "enums": [
+    {
+      "name": "PaymentMethod",
+      "values": [
+        "CARD",
+        "BANK_TRANSFER"
+      ]
+    },
+    {
+      "name": "ProductCategory",
+      "values": [
+        "ELECTRONICS",
+        "FASHION",
+        "FOOD"
+      ]
+    }
+  ],
+  "classes": [
+    {
+      "name": "Customer",
+      "key_letters": "CUST",
+      "is_abstract": false,
+      "attributes": [
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "email",
+          "type": "string"
+        },
+        {
+          "name": "loyaltyPoints",
+          "type": "integer"
+        }
+      ],
+      "operations": [
+        {
+          "name": "addPoints",
+          "params": [
+            {
+              "name": "points",
+              "type": "integer"
+            }
+          ],
+          "return_type": "void",
+          "is_abstract": false,
+          "body": [
+            "self.loyaltyPoints = self.loyaltyPoints + param.points;"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Product",
+      "key_letters": "PROD",
+      "is_abstract": false,
+      "attributes": [
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "priceCents",
+          "type": "integer"
+        },
+        {
+          "name": "stock",
+          "type": "integer"
+        },
+        {
+          "name": "category",
+          "type": "enum:ProductCategory"
+        }
+      ],
+      "operations": [
+        {
+          "name": "hasStock",
+          "params": [
+            {
+              "name": "qty",
+              "type": "integer"
+            }
+          ],
+          "return_type": "boolean",
+          "is_abstract": false,
+          "body": [
+            "return (self.stock >= param.qty);"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Order",
+      "key_letters": "ORD",
+      "is_abstract": false,
+      "attributes": [
+        {
+          "name": "orderNo",
+          "type": "string"
+        },
+        {
+          "name": "totalCents",
+          "type": "integer"
+        },
+        {
+          "name": "shippingAddress",
+          "type": "string"
+        },
+        {
+          "name": "daysSinceDelivery",
+          "type": "integer"
+        }
+      ],
+      "operations": [
+        {
+          "name": "computeTotal",
+          "params": [],
+          "return_type": "integer",
+          "is_abstract": false,
+          "body": [
+            "total = 0;",
+            "select many lines related by self->LINE[R3];",
+            "for each line in lines",
+            "  total = total + (line.quantity * line.unitPriceCents);",
+            "end for;",
+            "return total;"
+          ]
+        }
+      ],
+      "state_machine": {
+        "initial": "New",
+        "states": [
+          {
+            "name": "New",
+            "action": []
+          },
+          {
+            "name": "Paid",
+            "action": [
+              "select many lines related by self->LINE[R3];",
+              "for each line in lines",
+              "  select one prod related by line->PROD[R3];",
+              "  prod.stock = prod.stock - line.quantity;",
+              "end for;",
+              "generate Order:Pack() to self;"
+            ]
+          },
+          {
+            "name": "Packed",
+            "action": [
+              "generate Order:Ship() to self;"
+            ]
+          },
+          {
+            "name": "Shipped",
+            "action": [
+              "create object instance ship of SHIP;",
+              "ship.trackingNo = \"TRK-001\";",
+              "ship.courier = \"JNE\";",
+              "relate self to ship across R4;",
+              "generate Shipment:Dispatch() to ship;"
+            ]
+          },
+          {
+            "name": "Delivered",
+            "action": [
+              "self.daysSinceDelivery = 0;"
+            ]
+          },
+          {
+            "name": "Cancelled",
+            "action": [
+              "select one pay related by self->PAY[R2];",
+              "if (not_empty pay)",
+              "  if (pay.isCaptured == true)",
+              "    generate Payment:Refund() to pay;",
+              "  end if;",
+              "end if;"
+            ]
+          },
+          {
+            "name": "ReturnRequested",
+            "action": [
+              "if (self.daysSinceDelivery <= 7)",
+              "  generate Order:ReturnApproved() to self;",
+              "else",
+              "  generate Order:ReturnRejected() to self;",
+              "end if;"
+            ]
+          },
+          {
+            "name": "Returned",
+            "action": [
+              "select many lines related by self->LINE[R3];",
+              "for each line in lines",
+              "  select one prod related by line->PROD[R3];",
+              "  prod.stock = prod.stock + line.quantity;",
+              "end for;",
+              "generate Order:ReturnReceived() to self;"
+            ]
+          },
+          {
+            "name": "Refunded",
+            "action": [
+              "select one pay related by self->PAY[R2];",
+              "generate Payment:Refund() to pay;"
+            ]
+          }
+        ],
+        "events": [
+          {
+            "name": "Pay",
+            "params": []
+          },
+          {
+            "name": "Pack",
+            "params": []
+          },
+          {
+            "name": "Ship",
+            "params": []
+          },
+          {
+            "name": "ConfirmDelivery",
+            "params": []
+          },
+          {
+            "name": "Cancel",
+            "params": []
+          },
+          {
+            "name": "RequestReturn",
+            "params": []
+          },
+          {
+            "name": "ReturnApproved",
+            "params": []
+          },
+          {
+            "name": "ReturnRejected",
+            "params": []
+          },
+          {
+            "name": "ReturnReceived",
+            "params": []
+          }
+        ],
+        "transitions": [
+          {
+            "source": "New",
+            "event": "Pay",
+            "target": "Paid"
+          },
+          {
+            "source": "New",
+            "event": "Cancel",
+            "target": "Cancelled"
+          },
+          {
+            "source": "Paid",
+            "event": "Pack",
+            "target": "Packed"
+          },
+          {
+            "source": "Paid",
+            "event": "Cancel",
+            "target": "Cancelled"
+          },
+          {
+            "source": "Packed",
+            "event": "Ship",
+            "target": "Shipped"
+          },
+          {
+            "source": "Shipped",
+            "event": "ConfirmDelivery",
+            "target": "Delivered"
+          },
+          {
+            "source": "Delivered",
+            "event": "RequestReturn",
+            "target": "ReturnRequested"
+          },
+          {
+            "source": "ReturnRequested",
+            "event": "ReturnApproved",
+            "target": "Returned"
+          },
+          {
+            "source": "ReturnRequested",
+            "event": "ReturnRejected",
+            "target": "Delivered"
+          },
+          {
+            "source": "Returned",
+            "event": "ReturnReceived",
+            "target": "Refunded"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OrderLine",
+      "key_letters": "LINE",
+      "is_abstract": false,
+      "attributes": [
+        {
+          "name": "quantity",
+          "type": "integer"
+        },
+        {
+          "name": "unitPriceCents",
+          "type": "integer"
+        }
+      ],
+      "operations": []
+    },
+    {
+      "name": "Payment",
+      "key_letters": "PAY",
+      "is_abstract": true,
+      "attributes": [
+        {
+          "name": "amountCents",
+          "type": "integer"
+        },
+        {
+          "name": "retryCount",
+          "type": "integer"
+        },
+        {
+          "name": "isCaptured",
+          "type": "boolean"
+        },
+        {
+          "name": "method",
+          "type": "enum:PaymentMethod"
+        }
+      ],
+      "operations": [
+        {
+          "name": "validate",
+          "params": [],
+          "return_type": "boolean",
+          "is_abstract": true,
+          "body": []
+        }
+      ],
+      "state_machine": {
+        "initial": "Pending",
+        "states": [
+          {
+            "name": "Pending",
+            "action": []
+          },
+          {
+            "name": "Authorizing",
+            "action": [
+              "self.retryCount = self.retryCount + 1;",
+              "if (self.retryCount <= 3)",
+              "  generate Payment:AuthSucceeded() to self;",
+              "else",
+              "  generate Payment:AuthFailed() to self;",
+              "end if;"
+            ]
+          },
+          {
+            "name": "Authorized",
+            "action": [
+              "generate Payment:Capture() to self;"
+            ]
+          },
+          {
+            "name": "Captured",
+            "action": [
+              "self.isCaptured = true;",
+              "select one ord related by self->ORD[R2];",
+              "generate Order:Pay() to ord;"
+            ]
+          },
+          {
+            "name": "Failed",
+            "action": [
+              "select one ord related by self->ORD[R2];",
+              "generate Order:Cancel() to ord;"
+            ]
+          },
+          {
+            "name": "Refunded",
+            "action": [
+              "self.isCaptured = false;"
+            ]
+          }
+        ],
+        "events": [
+          {
+            "name": "Authorize",
+            "params": []
+          },
+          {
+            "name": "AuthSucceeded",
+            "params": []
+          },
+          {
+            "name": "AuthFailed",
+            "params": []
+          },
+          {
+            "name": "Capture",
+            "params": []
+          },
+          {
+            "name": "Refund",
+            "params": []
+          }
+        ],
+        "transitions": [
+          {
+            "source": "Pending",
+            "event": "Authorize",
+            "target": "Authorizing"
+          },
+          {
+            "source": "Authorizing",
+            "event": "AuthSucceeded",
+            "target": "Authorized"
+          },
+          {
+            "source": "Authorizing",
+            "event": "AuthFailed",
+            "target": "Failed"
+          },
+          {
+            "source": "Authorized",
+            "event": "Capture",
+            "target": "Captured"
+          },
+          {
+            "source": "Captured",
+            "event": "Refund",
+            "target": "Refunded"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CardPayment",
+      "key_letters": "CARD",
+      "is_abstract": false,
+      "attributes": [
+        {
+          "name": "cardLast4",
+          "type": "string"
+        },
+        {
+          "name": "is3ds",
+          "type": "boolean"
+        }
+      ],
+      "operations": [
+        {
+          "name": "validate",
+          "params": [],
+          "return_type": "boolean",
+          "is_abstract": false,
+          "body": [
+            "return (self.is3ds == true);"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "BankTransfer",
+      "key_letters": "BANK",
+      "is_abstract": false,
+      "attributes": [
+        {
+          "name": "bankName",
+          "type": "string"
+        },
+        {
+          "name": "vaNumber",
+          "type": "string"
+        }
+      ],
+      "operations": [
+        {
+          "name": "validate",
+          "params": [],
+          "return_type": "boolean",
+          "is_abstract": false,
+          "body": [
+            "return (self.vaNumber != \"\");"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Shipment",
+      "key_letters": "SHIP",
+      "is_abstract": false,
+      "attributes": [
+        {
+          "name": "trackingNo",
+          "type": "string"
+        },
+        {
+          "name": "courier",
+          "type": "string"
+        }
+      ],
+      "operations": [],
+      "state_machine": {
+        "initial": "Created",
+        "states": [
+          {
+            "name": "Created",
+            "action": []
+          },
+          {
+            "name": "InTransit",
+            "action": []
+          },
+          {
+            "name": "Arrived",
+            "action": [
+              "select one ord related by self->ORD[R4];",
+              "generate Order:ConfirmDelivery() to ord;"
+            ]
+          }
+        ],
+        "events": [
+          {
+            "name": "Dispatch",
+            "params": []
+          },
+          {
+            "name": "Arrive",
+            "params": []
+          }
+        ],
+        "transitions": [
+          {
+            "source": "Created",
+            "event": "Dispatch",
+            "target": "InTransit"
+          },
+          {
+            "source": "InTransit",
+            "event": "Arrive",
+            "target": "Arrived"
+          }
+        ]
+      }
+    }
+  ],
+  "relationships": [
+    {
+      "rel_id": "R1",
+      "kind": "binary",
+      "ends": [
+        {
+          "class_name": "Customer",
+          "multiplicity": "1",
+          "phrase": "places"
+        },
+        {
+          "class_name": "Order",
+          "multiplicity": "0..*",
+          "phrase": "is placed by"
+        }
+      ]
+    },
+    {
+      "rel_id": "R2",
+      "kind": "binary",
+      "ends": [
+        {
+          "class_name": "Order",
+          "multiplicity": "1",
+          "phrase": "is paid by"
+        },
+        {
+          "class_name": "Payment",
+          "multiplicity": "1",
+          "phrase": "pays for"
+        }
+      ]
+    },
+    {
+      "rel_id": "R3",
+      "kind": "associative",
+      "assoc_class": "OrderLine",
+      "ends": [
+        {
+          "class_name": "Order",
+          "multiplicity": "0..*",
+          "phrase": "contains"
+        },
+        {
+          "class_name": "Product",
+          "multiplicity": "0..*",
+          "phrase": "is ordered in"
+        }
+      ]
+    },
+    {
+      "rel_id": "R4",
+      "kind": "binary",
+      "ends": [
+        {
+          "class_name": "Order",
+          "multiplicity": "1",
+          "phrase": "is shipped as"
+        },
+        {
+          "class_name": "Shipment",
+          "multiplicity": "0..1",
+          "phrase": "ships"
+        }
+      ]
+    },
+    {
+      "rel_id": "R5",
+      "kind": "generalization",
+      "supertype": "Payment",
+      "subtypes": [
+        "CardPayment",
+        "BankTransfer"
+      ]
+    }
+  ],
+  "scenario": [
+    "create object instance cust of CUST;",
+    "cust.name = \"Budi\";",
+    "cust.email = \"budi@mail.com\";",
+    "cust.loyaltyPoints = 0;",
+    "create object instance prod of PROD;",
+    "prod.name = \"Laptop\";",
+    "prod.priceCents = 1000000;",
+    "prod.stock = 10;",
+    "prod.category = ProductCategory::ELECTRONICS;",
+    "create object instance ord of ORD;",
+    "ord.orderNo = \"ORD-001\";",
+    "ord.totalCents = 0;",
+    "ord.shippingAddress = \"Semarang\";",
+    "ord.daysSinceDelivery = 0;",
+    "relate cust to ord across R1;",
+    "create object instance line of LINE;",
+    "line.quantity = 2;",
+    "line.unitPriceCents = 1000000;",
+    "relate ord to prod across R3 using line;",
+    "ord.totalCents = ord.computeTotal();",
+    "create object instance pay of CARD;",
+    "pay.cardLast4 = \"1234\";",
+    "pay.is3ds = true;",
+    "pay.amountCents = ord.totalCents;",
+    "pay.retryCount = 0;",
+    "pay.isCaptured = false;",
+    "pay.method = PaymentMethod::CARD;",
+    "relate ord to pay across R2;",
+    "generate Payment:Authorize() to pay;"
+  ]
+}
