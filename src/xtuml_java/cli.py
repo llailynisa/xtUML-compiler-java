@@ -14,12 +14,12 @@ from xtuml_java.loader.json_loader import load_from_file
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="xtuml2java",
-        description="Compiler model xtUML (JSON) menjadi kode sumber Java 17.",
+        description="Compiler model xtUML JSON atau UML 2.x XMI menjadi kode sumber Java 17.",
     )
     parser.add_argument(
         "model",
         type=Path,
-        help="Path ke file model xtUML dalam format JSON (mis. models/parking_gate.json).",
+        help="Path ke model xtUML JSON atau UML XMI (file .json, .xmi, atau .xml).",
     )
     parser.add_argument(
         "-o",

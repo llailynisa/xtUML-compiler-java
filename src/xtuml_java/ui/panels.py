@@ -10,6 +10,7 @@ from typing import Dict, List, Optional
 
 from ..loader.validator import ModelValidationError
 from ..visual.layout import FONT_PX, DrawList, Ellipse, Line, Polygon, Rect, Text
+from ..visual.state_transition_table import build_state_transition_table
 
 # Palet warna Clean Light Modern (Slate & Indigo)
 PALETTE = {
@@ -381,12 +382,20 @@ class StateDiagramPanel(tk.Frame):
 
         tk.Frame(self, height=1, bg=PALETTE["border"]).pack(fill="x")
 
-        self.canvas_panel = DiagramCanvasPanel(self)
-        self.canvas_panel.pack(fill="both", expand=True)
+        self.views = ttk.Notebook(self)
+        self.views.pack(fill="both", expand=True)
+        self.canvas_panel = DiagramCanvasPanel(self.views)
+        self.views.add(self.canvas_panel, text="Diagram")
+        self.model_view = tk.Frame(self.views, bg=PALETTE["bg_card"])
+        self.views.add(self.model_view, text="Model Transisi")
+        self.transition_panel = DiagramCanvasPanel(self.model_view)
+        self.transition_panel.pack(fill="both", expand=True)
         self.diagrams: Dict[str, DrawList] = {}
+        self.models: Dict[str, object] = {}
 
-    def set_diagrams(self, diagrams: Dict[str, DrawList]) -> None:
+    def set_diagrams(self, diagrams: Dict[str, DrawList], models: Optional[Dict[str, object]] = None) -> None:
         self.diagrams = diagrams
+        self.models = models or {}
         names = list(diagrams)
         self.combo["values"] = names
         self.choice.set(names[0] if names else "")
@@ -394,18 +403,31 @@ class StateDiagramPanel(tk.Frame):
 
     def _refresh(self) -> None:
         self.canvas_panel.show(self.diagrams.get(self.choice.get()))
+        cls = self.models.get(self.choice.get())
+        sm = cls.state_machine if cls is not None else None
+        if sm is None:
+            self.transition_panel.show(None)
+            return
+        self.transition_panel.show(build_state_transition_table(sm, cls.name))
 
     @property
     def current(self) -> Optional[DrawList]:
+        if self.views.index(self.views.select()) == 1:
+            return self.transition_panel.current
         return self.canvas_panel.current
 
     @property
     def current_name(self) -> str:
         return self.choice.get()
 
+    @property
+    def current_export_name(self) -> str:
+        prefix = "transitions" if self.views.index(self.views.select()) == 1 else "state"
+        return f"{prefix}_{self.current_name}"
+
 
 class JavaPreviewPanel(tk.Frame):
-    def __init__(self, master: tk.Misc):
+    def __init__(self, master: tk.Misc, title: str = "Berkas Java Hasil Kompilasi:", single_file: bool = False):
         super().__init__(master, bg=PALETTE["bg_card"])
         ui_font = get_ui_family(self)
 
@@ -413,15 +435,18 @@ class JavaPreviewPanel(tk.Frame):
         top.pack(fill="x")
         tk.Label(
             top,
-            text="Berkas Java Hasil Kompilasi:",
+            text=title,
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_secondary"],
             font=(ui_font, 9, "bold"),
         ).pack(side="left", padx=(0, 8))
 
         self.choice = tk.StringVar()
+        self.single_file = single_file
+        self.current_code = ""
         self.combo = ttk.Combobox(top, textvariable=self.choice, state="readonly", width=38)
-        self.combo.pack(side="left")
+        if not single_file:
+            self.combo.pack(side="left")
         self.combo.bind("<<ComboboxSelected>>", lambda _e: self._refresh())
 
         self.copy_btn_text = tk.StringVar(value="Salin Kode")
@@ -436,7 +461,7 @@ class JavaPreviewPanel(tk.Frame):
         self.files: Dict[str, str] = {}
 
     def _copy_code(self) -> None:
-        code = self.files.get(self.choice.get(), "")
+        code = self.current_code if self.single_file else self.files.get(self.choice.get(), "")
         if not code:
             return
         self.clipboard_clear()
@@ -451,8 +476,13 @@ class JavaPreviewPanel(tk.Frame):
         self.choice.set(preferred if preferred in files else (names[0] if names else ""))
         self._refresh()
 
+    def set_code(self, code: str) -> None:
+        self.current_code = code
+        self.viewer.set_value(code)
+
     def _refresh(self) -> None:
-        self.viewer.set_value(self.files.get(self.choice.get(), ""))
+        self.current_code = self.files.get(self.choice.get(), "")
+        self.viewer.set_value(self.current_code)
 
 
 class ErrorPanel(tk.Frame):

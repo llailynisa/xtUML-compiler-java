@@ -131,6 +131,57 @@ def validate_raw_model(data: Any) -> List[ModelValidationError]:
         elif tr.kind in ("inst_ref", "inst_ref_set") and tr.target not in valid_class_refs:
             errors.append(ModelValidationError(tpath, f"Referensi class '{tr.target}' tidak ditemukan di 'classes'."))
 
+    interfaces_raw = data.get("interfaces", [])
+    declared_interfaces: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    if not isinstance(interfaces_raw, list):
+        errors.append(ModelValidationError("interfaces", "Field 'interfaces' harus berupa list."))
+        interfaces_raw = []
+    for i, interface in enumerate(interfaces_raw):
+        ipath = f"interfaces[{i}]"
+        if not isinstance(interface, dict):
+            errors.append(ModelValidationError(ipath, "Interface harus berupa objek."))
+            continue
+        name = interface.get("name")
+        if not _check_ident(name, f"{ipath}.name", errors, "Nama interface"):
+            continue
+        if name in declared_interfaces:
+            errors.append(ModelValidationError(f"{ipath}.name", f"Duplikat interface '{name}'."))
+            continue
+        messages_raw = interface.get("messages", [])
+        if not isinstance(messages_raw, list):
+            errors.append(ModelValidationError(f"{ipath}.messages", "Field 'messages' harus berupa list."))
+            messages_raw = []
+        message_index: Dict[str, Dict[str, Any]] = {}
+        for j, message in enumerate(messages_raw):
+            mpath = f"{ipath}.messages[{j}]"
+            if not isinstance(message, dict):
+                errors.append(ModelValidationError(mpath, "Message harus berupa objek."))
+                continue
+            message_name = message.get("name")
+            if not _check_ident(message_name, f"{mpath}.name", errors, "Nama message"):
+                continue
+            if message_name in message_index:
+                errors.append(ModelValidationError(f"{mpath}.name", f"Duplikat message '{message_name}' pada interface '{name}'."))
+                continue
+            params_raw = message.get("params", [])
+            if not isinstance(params_raw, list):
+                errors.append(ModelValidationError(f"{mpath}.params", "Field 'params' harus berupa list."))
+                params_raw = []
+            seen_params: Set[str] = set()
+            for k, param in enumerate(params_raw):
+                ppath = f"{mpath}.params[{k}]"
+                if not isinstance(param, dict):
+                    errors.append(ModelValidationError(ppath, "Parameter message harus berupa objek."))
+                    continue
+                param_name = param.get("name")
+                if _check_ident(param_name, f"{ppath}.name", errors, "Nama parameter"):
+                    if param_name in seen_params:
+                        errors.append(ModelValidationError(f"{ppath}.name", f"Duplikat parameter '{param_name}'."))
+                    seen_params.add(param_name)
+                _validate_typeref(param.get("type"), f"{ppath}.type", allow_void=False)
+            message_index[message_name] = message
+        declared_interfaces[name] = message_index
+
     # 4. Validasi detail tiap kelas (attributes, operations, state_machine)
     for i, c in enumerate(classes_raw):
         if not isinstance(c, dict):
@@ -190,6 +241,27 @@ def validate_raw_model(data: Any) -> List[ModelValidationError]:
                     continue
                 _check_ident(p.get("name"), f"{ppath}.name", errors, "Nama parameter")
                 _validate_typeref(p.get("type"), f"{ppath}.type", allow_void=False)
+
+        ports_raw = c.get("ports", [])
+        if not isinstance(ports_raw, list):
+            errors.append(ModelValidationError(f"{cpath}.ports", "Field 'ports' harus berupa list."))
+            ports_raw = []
+        seen_ports: Set[str] = set()
+        for j, port in enumerate(ports_raw):
+            ppath = f"{cpath}.ports[{j}]"
+            if not isinstance(port, dict):
+                errors.append(ModelValidationError(ppath, "Port harus berupa objek."))
+                continue
+            port_name = port.get("name")
+            if _check_ident(port_name, f"{ppath}.name", errors, "Nama port"):
+                if port_name in seen_ports:
+                    errors.append(ModelValidationError(f"{ppath}.name", f"Duplikat port '{port_name}'."))
+                seen_ports.add(port_name)
+            interface_name = port.get("interface")
+            if not isinstance(interface_name, str) or interface_name not in declared_interfaces:
+                errors.append(ModelValidationError(f"{ppath}.interface", f"Interface '{interface_name}' tidak ditemukan."))
+            if port.get("direction") not in ("required", "provided"):
+                errors.append(ModelValidationError(f"{ppath}.direction", "Direction harus 'required' atau 'provided'."))
 
         # State Machine
         sm = c.get("state_machine")

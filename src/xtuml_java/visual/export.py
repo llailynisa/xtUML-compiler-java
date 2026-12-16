@@ -9,6 +9,7 @@ from ..ir.model import Model
 from .class_diagram import build_class_diagram
 from .layout import (FONT_PX, DrawList, Ellipse, Line, Polygon, Rect, Text)
 from .state_diagram import build_state_diagram
+from .state_transition_table import build_state_transition_table
 
 _FONT_CANDIDATES = {
     (False, False): ["DejaVuSansMono.ttf", "Consolas.ttf", "consola.ttf", "Menlo.ttc", "cour.ttf", "LiberationMono-Regular.ttf"],
@@ -108,11 +109,12 @@ def save_image(dl: DrawList, path: Union[str, Path], fmt: Optional[str] = None, 
 
 
 def save_all_diagrams(model: Model, out_dir: Union[str, Path], fmt: str = "png") -> List[Path]:
-    """Menyimpan class_diagram.<fmt> dan state_<Class>.<fmt> untuk setiap class ber-state machine."""
+    """Menyimpan class diagram, state diagram, dan tabel transisi setiap state machine."""
     out = Path(out_dir)
     ext = "jpg" if fmt.lower() in ("jpg", "jpeg") else "png"
     written = [save_image(build_class_diagram(model), out / f"class_diagram.{ext}")]
     for c in model.classes:
         if c.state_machine is not None:
             written.append(save_image(build_state_diagram(c.state_machine, c.name), out / f"state_{c.name}.{ext}"))
+            written.append(save_image(build_state_transition_table(c.state_machine, c.name), out / f"transitions_{c.name}.{ext}"))
     return written

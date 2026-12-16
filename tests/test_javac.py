@@ -178,3 +178,37 @@ def test_oal_while_and_unary_arithmetic_compile(tmp_path: Path) -> None:
         text=True,
     )
     assert rproc.returncode == 0, rproc.stderr
+
+
+@pytest.mark.skipif(not HAS_JDK, reason="JDK (javac/java) tidak tersedia di PATH")
+def test_interface_port_send_compiles_and_publishes_message(tmp_path: Path) -> None:
+    model_data = {
+        "package": "messageruntime",
+        "interfaces": [
+            {"name": "OrderService", "messages": [{"name": "CancelOrder", "params": [{"name": "orderId", "type": "string"}]}]}
+        ],
+        "classes": [
+            {
+                "name": "Payment",
+                "key_letters": "PAY",
+                "ports": [{"name": "orders", "interface": "OrderService", "direction": "required"}],
+                "operations": [{"name": "cancel", "body": ['send OrderService::CancelOrder(orderId: "p-1");']}],
+            }
+        ],
+        "scenario": ["create object instance payment of PAY;", "payment.cancel();"],
+    }
+    loaded = load_from_text(json.dumps(model_data))
+    assert loaded.ok and loaded.model is not None
+
+    out_dir = tmp_path / "out"
+    written = write_project(generate_project(loaded.model), out_dir)
+    compile_result = subprocess.run(["javac", *[str(path) for path in written]], capture_output=True, text=True)
+    assert compile_result.returncode == 0, compile_result.stderr
+
+    run_result = subprocess.run(
+        ["java", "-cp", str(out_dir), "messageruntime.Main"],
+        capture_output=True,
+        text=True,
+    )
+    assert run_result.returncode == 0, run_result.stderr
+    assert "message OrderService::CancelOrder{orderId=p-1}" in run_result.stdout

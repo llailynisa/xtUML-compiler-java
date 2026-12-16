@@ -70,6 +70,8 @@ def _class_box(model: Model, c: XtClass, fill: str) -> _Box:
     attrs = [f"+ {a.name}: {type_label(a.type)}" for a in c.attributes]
     ops = [op_label(o) for o in c.operations]
     sections = [attrs, ops]
+    if c.ports:
+        sections.append([f"{p.direction} port {p.name}: {p.interface}" for p in c.ports])
     if c.state_machine is not None:
         sections.append([f"[state machine: {len(c.state_machine.states)} state]"])
     return _Box(title, sections, fill)

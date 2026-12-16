@@ -172,7 +172,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
     # 1a. create event instance <ev_var> of <ClassOrKey>:<Event>[(p1: v1, ...)]
     m_create_ev = re.fullmatch(
         r"create\s+event\s+instance\s+([A-Za-z_][A-Za-z0-9_]*)\s+of\s+([A-Za-z_][A-Za-z0-9_]*):([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?",
-        s,
+        s, re.IGNORECASE,
     )
     if m_create_ev:
         vname, cls_ref, ev_name, args_raw = m_create_ev.groups()
@@ -185,7 +185,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
         return f"Event {jvar} = {ev_expr};"
 
     # 1b. create object instance <var> of <KEY_LETTERS_OR_CLASS>
-    m_create = re.fullmatch(r"create\s+object\s+instance\s+([A-Za-z_][A-Za-z0-9_]*)\s+of\s+([A-Za-z_][A-Za-z0-9_]*)", s)
+    m_create = re.fullmatch(r"create\s+object\s+instance\s+([A-Za-z_][A-Za-z0-9_]*)\s+of\s+([A-Za-z_][A-Za-z0-9_]*)", s, re.IGNORECASE)
     if m_create:
         vname, cls_ref = m_create.groups()
         target_cls = ctx.model.resolve_class(cls_ref)
@@ -201,7 +201,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
         return f"{target_cls.name} {jvar} = new {target_cls.name}();"
 
     # 2. delete object instance <var>
-    m_del = re.fullmatch(r"delete\s+object\s+instance\s+([A-Za-z_][A-Za-z0-9_]*)", s)
+    m_del = re.fullmatch(r"delete\s+object\s+instance\s+([A-Za-z_][A-Za-z0-9_]*)", s, re.IGNORECASE)
     if m_del:
         vname = m_del.group(1)
         vj, _ = translate_expr(vname, ctx)
@@ -210,7 +210,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
     # 3. relate <x> to <y> across <R#> [using <assoc>]
     m_rel = re.fullmatch(
         r"relate\s+([A-Za-z_][A-Za-z0-9_]*)\s+to\s+([A-Za-z_][A-Za-z0-9_]*)\s+across\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+using\s+([A-Za-z_][A-Za-z0-9_]*))?",
-        s,
+        s, re.IGNORECASE,
     )
     if m_rel:
         x_var, y_var, rel_id, assoc_var = m_rel.groups()
@@ -226,7 +226,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
     # 4. unrelate <x> from <y> across <R#> [using <assoc>]
     m_unrel = re.fullmatch(
         r"unrelate\s+([A-Za-z_][A-Za-z0-9_]*)\s+from\s+([A-Za-z_][A-Za-z0-9_]*)\s+across\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+using\s+([A-Za-z_][A-Za-z0-9_]*))?",
-        s,
+        s, re.IGNORECASE,
     )
     if m_unrel:
         x_var, y_var, rel_id, assoc_var = m_unrel.groups()
@@ -242,10 +242,11 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
     # 5. select any|many <var> from instances of <CLS> [where (<cond>)]
     m_sel_inst = re.fullmatch(
         r"select\s+(one|any|many)\s+([A-Za-z_][A-Za-z0-9_]*)\s+from\s+instances\s+of\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+where\s+(.+))?",
-        s,
+        s, re.IGNORECASE,
     )
     if m_sel_inst:
         card, vname, cls_ref, where_raw = m_sel_inst.groups()
+        card = card.lower()
         target_cls = ctx.model.resolve_class(cls_ref)
         if target_cls is None:
             raise ValueError(f"Kelas '{cls_ref}' tidak ditemukan.")
@@ -270,16 +271,17 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
     # 6. select one|any|many <var> related by <chain> [where (<cond>)]
     m_sel_rel = re.fullmatch(
         r"select\s+(one|any|many)\s+([A-Za-z_][A-Za-z0-9_]*)\s+related\s+by\s+(.+?)(?:\s+where\s+(.+))?",
-        s,
+        s, re.IGNORECASE,
     )
     if m_sel_rel:
         card, vname, chain_str, where_raw = m_sel_rel.groups()
+        card = card.lower()
         return _emit_navigation(card, vname, chain_str.strip(), where_raw, ctx)
 
     # 7a. generate <ClassOrKey>:<Event>[(p1: v1, ...)] to <target> [for <delay>]
     m_gen = re.fullmatch(
         r"generate\s+([A-Za-z_][A-Za-z0-9_]*):([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?\s+to\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+for\s+(.+))?",
-        s,
+        s, re.IGNORECASE,
     )
     if m_gen:
         cls_ref, ev_name, args_raw, target_var, delay_raw = m_gen.groups()
@@ -295,7 +297,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
     # 7b. generate <event_var> to <target> [for <delay>]
     m_gen_var = re.fullmatch(
         r"generate\s+([A-Za-z_][A-Za-z0-9_]*)\s+to\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+for\s+(.+))?",
-        s,
+        s, re.IGNORECASE,
     )
     if m_gen_var:
         ev_var, target_var, delay_raw = m_gen_var.groups()
@@ -310,12 +312,41 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
             return f"Runtime.generateDelayed({target_j}, {ev_j}, {delay_j});"
         return f"Runtime.generate({target_j}, {ev_j});"
 
+    # 7c. send <Interface>::<Message>(parameter: value, ...)
+    m_send = re.fullmatch(
+        r"send\s+([A-Za-z_][A-Za-z0-9_]*)::([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?",
+        s,
+        re.IGNORECASE,
+    )
+    if m_send:
+        interface_name, message_name, args_raw = m_send.groups()
+        interface = ctx.model.get_interface(interface_name)
+        if interface is None:
+            raise ValueError(f"Interface '{interface_name}' tidak ditemukan.")
+        message = next((m for m in interface.messages if m.name == message_name), None)
+        if message is None:
+            raise ValueError(f"Message '{message_name}' tidak ditemukan pada interface '{interface_name}'.")
+        if ctx.cls is None or not any(
+            port.interface == interface.name and port.direction == "required" for port in ctx.cls.ports
+        ):
+            raise ValueError(f"Class pengirim tidak memiliki required port untuk interface '{interface.name}'.")
+        raw_args = _split_args(args_raw or "")
+        ordered = _ordered_arguments(raw_args, [param.name for param in message.params])
+        key_values: List[str] = []
+        for param, arg in zip(message.params, ordered):
+            arg_java, arg_type = translate_expr(arg, ctx)
+            if not is_assignable(ctx.model, param.type, arg_type):
+                raise ValueError(f"Tipe argumen untuk message '{message.name}.{param.name}' tidak cocok.")
+            key_values.extend([f'"{param.name}"', arg_java])
+        event_expr = f'Event.of("{message.name}"{", " if key_values else ""}{", ".join(key_values)})'
+        return f'MessageBus.send("{interface.name}", {event_expr});'
+
     # 8. return [<expr>]
-    if s == "return":
+    if s.lower() == "return":
         if ctx.return_type != VOID:
             raise ValueError("Operasi ini harus mengembalikan nilai.")
         return "return;"
-    m_ret = re.fullmatch(r"return\s+(.+)", s)
+    m_ret = re.fullmatch(r"return\s+(.+)", s, re.IGNORECASE)
     if m_ret:
         if ctx.return_type == VOID:
             raise ValueError("Operasi void tidak boleh mengembalikan nilai.")
@@ -341,7 +372,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
         return f"{target_j}.{setter_name(attr_name)}({rhs_j});"
 
     # 10. Local variable assignment: [assign] <var> = <expr>
-    m_var_assign = re.fullmatch(r"(?:assign\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)", s)
+    m_var_assign = re.fullmatch(r"(?:assign\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)", s, re.IGNORECASE)
     if m_var_assign:
         vname, rhs = m_var_assign.groups()
         rhs_j, rhs_t = translate_expr(rhs, ctx)
@@ -356,7 +387,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
         return f"{ctx.model.java_type(rhs_t)} {jvar} = {rhs_j};"
 
     # 11. Invoke an object operation explicitly
-    m_invoke = re.fullmatch(r"invoke\s+(.+)", s)
+    m_invoke = re.fullmatch(r"invoke\s+(.+)", s, re.IGNORECASE)
     if m_invoke:
         call = m_invoke.group(1).strip()
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\(.*\)", call):

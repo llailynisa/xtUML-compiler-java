@@ -163,6 +163,25 @@ class EventDef:
 
 
 @dataclass
+class InterfaceMessage:
+    name: str
+    params: List[Parameter] = field(default_factory=list)
+
+
+@dataclass
+class InterfaceDef:
+    name: str
+    messages: List[InterfaceMessage] = field(default_factory=list)
+
+
+@dataclass
+class Port:
+    name: str
+    interface: str
+    direction: str  # required | provided
+
+
+@dataclass
 class State:
     name: str
     action: List[str] = field(default_factory=list)  # OAL entry action
@@ -197,6 +216,7 @@ class XtClass:
     attributes: List[Attribute] = field(default_factory=list)
     operations: List[Operation] = field(default_factory=list)
     state_machine: Optional[StateMachine] = None
+    ports: List[Port] = field(default_factory=list)
 
 
 @dataclass
@@ -223,6 +243,7 @@ class Model:
     classes: List[XtClass] = field(default_factory=list)
     relationships: List[Relationship] = field(default_factory=list)
     scenario: List[str] = field(default_factory=list)  # OAL untuk Main.java
+    interfaces: List[InterfaceDef] = field(default_factory=list)
 
     # ---- lookup -----------------------------------------------------------
     def get_class(self, name: str) -> Optional[XtClass]:
@@ -236,6 +257,9 @@ class Model:
 
     def get_enum(self, name: str) -> Optional[EnumType]:
         return next((e for e in self.enums if e.name == name), None)
+
+    def get_interface(self, name: str) -> Optional[InterfaceDef]:
+        return next((interface for interface in self.interfaces if interface.name == name), None)
 
     def get_relationship(self, rel_id: str) -> Optional[Relationship]:
         return next((r for r in self.relationships if r.rel_id == rel_id), None)

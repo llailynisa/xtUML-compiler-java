@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from xtuml_java.ir.model import INTEGER, STRING, TypeRef
+from xtuml_java.ir.model import INTEGER, STRING, Model, TypeRef, XtClass
 from xtuml_java.loader.json_loader import load_from_file, load_from_text
 from xtuml_java.oal.translator import translate_action
 
@@ -16,6 +16,16 @@ def _load_parking_model():
     res = load_from_file(PARKING_GATE_PATH)
     assert res.ok and res.model is not None
     return res.model
+
+
+def _minimal_oal_model() -> Model:
+    return Model(
+        package="oaltest",
+        classes=[
+            XtClass(name="Worker", key_letters="WRK"),
+            XtClass(name="Item", key_letters="ITM"),
+        ],
+    )
 
 
 def test_oal_entry_gate_handle_vehicle() -> None:
@@ -316,3 +326,145 @@ def test_oal_unknown_statement_falls_back_to_todo_comment() -> None:
     assert 'this.setName("Central");' in code
     assert "// TODO: invoke magic_unsupported_syntax(123);" in code
     assert "this.setCapacity(100);" in code
+
+
+def test_oal_collection_builtins_translate_for_instance_references() -> None:
+    """empty/not_empty/cardinality hanya menerima referensi instance dan set instance."""
+    model = _minimal_oal_model()
+    gate = model.get_class("Worker")
+    assert gate is not None
+
+    res = translate_action(
+        model,
+        [
+            "select many slots from instances of Item;",
+            "if (not_empty slots and cardinality(slots) > 0)",
+            "  selectedFlag = empty(self);",
+            "end if;",
+        ],
+        cls=gate,
+    )
+
+    assert res.todos == []
+    code = "\n".join(res.lines)
+    assert "Ops.notEmpty(slots)" in code
+    assert "Ops.cardinality(slots)" in code
+    assert "Ops.empty(this)" in code
+
+
+def test_oal_collection_builtins_reject_primitive_values() -> None:
+    model = _minimal_oal_model()
+    gate = model.get_class("Worker")
+    assert gate is not None
+
+    res = translate_action(
+        model,
+        ["count = cardinality(5);", "flag = not_empty(true);"],
+        cls=gate,
+    )
+
+    assert len(res.todos) == 2
+    assert all("memerlukan referensi instance atau kumpulan instance" in todo for todo in res.todos)
+
+
+def test_oal_keywords_are_case_insensitive() -> None:
+    model = _minimal_oal_model()
+    gate = model.get_class("Worker")
+    assert gate is not None
+
+    res = translate_action(
+        model,
+        [
+            "SELECT MANY items FROM INSTANCES OF Item;",
+            "IF (NOT_EMPTY items AND NOT FALSE AND TRUE)",
+            "  CREATE OBJECT INSTANCE item OF Item;",
+            "ELSE",
+            "  count = 0;",
+            "END IF;",
+        ],
+        cls=gate,
+    )
+
+    assert res.todos == []
+    code = "\n".join(res.lines)
+    assert "List<Item> items = Store.selectMany(Item.class, null);" in code
+    assert "if (((Ops.notEmpty(items) && (!Ops.bool(false))) && Ops.bool(true))) {" in code
+    assert "Item item = new Item();" in code
+    assert "} else {" in code
+
+
+def test_oal_bridge_syntax_is_reported_as_unsupported() -> None:
+    """Bridge adalah bagian OAL, tetapi belum ada deklarasi external entity di model proyek."""
+    model = _minimal_oal_model()
+    gate = model.get_class("Worker")
+    assert gate is not None
+
+    res = translate_action(model, ["bridge CLOCK::current_date();"], cls=gate)
+
+    assert len(res.todos) == 1
+    assert "bridge CLOCK::current_date();" in res.todos[0]
+    assert all("// TODO:" in line for line in res.lines)
+
+
+def test_oal_send_message_uses_interface_contract_and_required_port() -> None:
+    model_data = {
+        "package": "messagetest",
+        "interfaces": [
+            {
+                "name": "OrderService",
+                "messages": [
+                    {"name": "CancelOrder", "params": [{"name": "orderId", "type": "string"}]}
+                ],
+            }
+        ],
+        "classes": [
+            {
+                "name": "Payment",
+                "key_letters": "PAY",
+                "ports": [{"name": "orders", "interface": "OrderService", "direction": "required"}],
+                "operations": [
+                    {
+                        "name": "cancel",
+                        "params": [{"name": "id", "type": "string"}],
+                        "body": ["send OrderService::CancelOrder(orderId: param.id);"],
+                    }
+                ],
+            }
+        ],
+    }
+    loaded = load_from_text(json.dumps(model_data))
+    assert loaded.ok and loaded.model is not None
+    payment = loaded.model.get_class("Payment")
+    assert payment is not None
+
+    result = translate_action(
+        loaded.model,
+        payment.operations[0].body,
+        cls=payment,
+        params={param.name: param.type for param in payment.operations[0].params},
+    )
+
+    assert result.todos == []
+    assert 'MessageBus.send("OrderService", Event.of("CancelOrder", "orderId", id));' in "\n".join(result.lines)
+
+
+def test_oal_send_rejects_unknown_message_and_wrong_argument_type() -> None:
+    model_data = {
+        "package": "messagevalidation",
+        "interfaces": [{"name": "OrderService", "messages": [{"name": "CancelOrder", "params": [{"name": "orderId", "type": "string"}]}]}],
+        "classes": [
+            {"name": "Payment", "key_letters": "PAY", "ports": [{"name": "orders", "interface": "OrderService", "direction": "required"}]}
+        ],
+    }
+    loaded = load_from_text(json.dumps(model_data))
+    assert loaded.ok and loaded.model is not None
+    payment = loaded.model.get_class("Payment")
+    assert payment is not None
+
+    unknown = translate_action(loaded.model, ["send OrderService::Refund();"], cls=payment)
+    wrong_type = translate_action(loaded.model, ["send OrderService::CancelOrder(orderId: 7);"], cls=payment)
+
+    assert len(unknown.todos) == 1
+    assert "tidak ditemukan pada interface" in unknown.todos[0]
+    assert len(wrong_type.todos) == 1
+    assert "Tipe argumen untuk message" in wrong_type.todos[0]

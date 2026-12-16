@@ -104,7 +104,8 @@ def _split_top_level(expr: str, operators: Tuple[str, ...]) -> Optional[Tuple[st
             for op in operators:
                 plen = len(op)
                 start = i - plen + 1
-                if start >= 0 and expr[start : i + 1] == op:
+                found = expr[start : i + 1] if start >= 0 else ""
+                if start >= 0 and (found.lower() == op.lower() if op.isalpha() else found == op):
                     if op.isalpha():
                         before_ok = start == 0 or not (expr[start - 1].isalnum() or expr[start - 1] == "_")
                         after_ok = (i + 1 == len(expr)) or not (expr[i + 1].isalnum() or expr[i + 1] == "_")
@@ -278,7 +279,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
         return f"({lj} && {rj})", BOOLEAN
 
     # 3. Unary NOT
-    m_not = re.fullmatch(r"(?:not\b\s*|!\s*)(.+)", e)
+    m_not = re.fullmatch(r"(?:not\b\s*|!\s*)(.+)", e, re.IGNORECASE)
     if m_not:
         inner_j, inner_type = translate_expr(m_not.group(1), ctx)
         if inner_type != BOOLEAN:
@@ -344,11 +345,16 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
         return f"({op}{operand_j})", operand_t
 
     # 9. Built-in unary OAL functions: empty, not_empty, cardinality
-    m_builtin = re.fullmatch(r"(empty|not_empty|cardinality)\s*(?:\((.+)\)|\s+([A-Za-z_][A-Za-z0-9_.]*))", e)
+    m_builtin = re.fullmatch(r"(empty|not_empty|cardinality)\s*(?:\((.+)\)|\s+([A-Za-z_][A-Za-z0-9_.]*))", e, re.IGNORECASE)
     if m_builtin:
         fn, arg_paren, arg_space = m_builtin.groups()
         raw_arg = arg_paren if arg_paren is not None else arg_space
-        aj, _ = translate_expr(raw_arg, ctx)
+        aj, arg_type = translate_expr(raw_arg, ctx)
+        if arg_type.kind not in ("inst_ref", "inst_ref_set", "null"):
+            raise ValueError(
+                f"Fungsi '{fn}' memerlukan referensi instance atau kumpulan instance, bukan {arg_type}."
+            )
+        fn = fn.lower()
         java_fn = {"empty": "Ops.empty", "not_empty": "Ops.notEmpty", "cardinality": "Ops.cardinality"}[fn]
         ret_t = INTEGER if fn == "cardinality" else BOOLEAN
         return f"{java_fn}({aj})", ret_t
@@ -366,9 +372,9 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
         return e, STRING
 
     # 12. Boolean / null / numeric literals
-    if e in ("true", "false"):
-        return f"Ops.bool({e})", BOOLEAN
-    if e == "null":
+    if e.lower() in ("true", "false"):
+        return f"Ops.bool({e.lower()})", BOOLEAN
+    if e.lower() == "null":
         return "null", TypeRef("null")
     if re.fullmatch(r"-?\d+", e):
         return e, INTEGER

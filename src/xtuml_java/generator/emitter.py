@@ -11,7 +11,7 @@ from . import class_gen, enum_gen, main_gen, relation_gen
 
 RUNTIME_DIR = Path(__file__).parent / "runtime"
 RUNTIME_FILES = ["XtumlObject", "Event", "Runtime", "Store", "Relationships", "Multiplicity",
-                 "CardinalityViolationException", "Ops"]
+                 "CardinalityViolationException", "Ops", "InterComponentMessage", "MessageBus"]
 
 
 @dataclass

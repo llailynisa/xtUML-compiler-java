@@ -12,10 +12,13 @@ from ..ir.model import (
     Attribute,
     EnumType,
     EventDef,
+    InterfaceDef,
+    InterfaceMessage,
     Model,
     Multiplicity,
     Operation,
     Parameter,
+    Port,
     Relationship,
     RelEnd,
     State,
@@ -64,6 +67,16 @@ def _build_ir(data: Dict[str, Any]) -> Model:
         EnumType(name=e["name"], values=list(e["values"]))
         for e in data.get("enums", [])
     ]
+    interfaces = [
+        InterfaceDef(
+            name=interface["name"],
+            messages=[
+                InterfaceMessage(name=message["name"], params=_parse_params(message.get("params")))
+                for message in interface.get("messages", [])
+            ],
+        )
+        for interface in data.get("interfaces", [])
+    ]
 
     classes: List[XtClass] = []
     used_keys: set[str] = set()
@@ -83,6 +96,10 @@ def _build_ir(data: Dict[str, Any]) -> Model:
         attrs = [
             Attribute(name=a["name"], type=TypeRef.parse(a["type"]))
             for a in c.get("attributes", [])
+        ]
+        ports = [
+            Port(name=port["name"], interface=port["interface"], direction=port["direction"])
+            for port in c.get("ports", [])
         ]
 
         ops = [
@@ -121,7 +138,6 @@ def _build_ir(data: Dict[str, Any]) -> Model:
                 )
                 for tr in sm_raw.get("transitions", [])
             ]
-
             sm_obj = StateMachine(
                 initial=sm_raw["initial"],
                 states=states,
@@ -137,6 +153,7 @@ def _build_ir(data: Dict[str, Any]) -> Model:
                 attributes=attrs,
                 operations=ops,
                 state_machine=sm_obj,
+                ports=ports,
             )
         )
 
@@ -169,11 +186,15 @@ def _build_ir(data: Dict[str, Any]) -> Model:
         classes=classes,
         relationships=relationships,
         scenario=_parse_oal_lines(data.get("scenario")),
+        interfaces=interfaces,
     )
 
 
 def load_from_text(text: str) -> LoadResult:
-    """Mem-parse string JSON, memvalidasi skema, dan mengembalikan LoadResult."""
+    """Parse model JSON or dispatch UML XMI text to the XMI importer."""
+    if text.lstrip("\ufeff \t\r\n").startswith("<"):
+        from .xmi_loader import load_from_xmi_text
+        return load_from_xmi_text(text)
     try:
         data = json.loads(text)
     except json.JSONDecodeError as ex:
@@ -205,9 +226,9 @@ def load_from_file(path: Union[str, Path]) -> LoadResult:
     return load_from_text(text)
 
 def load_model(source: Union[str, Path]) -> Model:
-    """Wrapper kompatibilitas untuk test_generators.py: menerima path file atau string JSON dan mengembalikan Model."""
+    """Compatibility wrapper accepting a model path or JSON/XMI text."""
     p = Path(source) if isinstance(source, Path) or (
-        isinstance(source, str) and not source.lstrip().startswith("{")
+        isinstance(source, str) and not source.lstrip("\ufeff \t\r\n").startswith(("{", "<"))
     ) else None
 
     res = load_from_file(p) if p is not None else load_from_text(str(source))

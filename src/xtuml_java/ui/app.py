@@ -11,6 +11,7 @@ from ..generator.emitter import GeneratedProject, generate_project, write_projec
 from ..ir.model import Model
 from ..loader.json_loader import load_from_text
 from ..loader.validator import ModelValidationError
+from ..oal.translator import translate_action
 from ..visual.class_diagram import build_class_diagram
 from ..visual.export import save_all_diagrams, save_image
 from ..visual.layout import DrawList
@@ -53,7 +54,7 @@ class JsonRulesDialog(tk.Toplevel):
         ).pack(anchor="w")
         tk.Label(
             header,
-            text="Compiler bersifat ketat: field wajib harus ada, dan setiap referensi (class, state, event, relasi, enum) harus terdefinisi.",
+            text="Masukan dapat berupa JSON xtUML atau UML 2.x XMI. Referensi model diperiksa sebelum kode dihasilkan.",
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_secondary"],
             font=(ui_font, 9),
@@ -193,6 +194,7 @@ class JsonRulesDialog(tk.Toplevel):
             [
                 ["package", "string", "Ya", "Nama package Java hasil compile"],
                 ["enums", "array", "Tidak", "Daftar enum yang bisa dipakai sebagai tipe atribut"],
+                ["interfaces", "array", "Tidak", "Kontrak message untuk komunikasi antar-komponen"],
                 ["classes", "array", "Ya", "Daftar class dalam domain model"],
                 ["relationships", "array", "Ya", "Daftar relasi antar class"],
                 ["scenario", "array of string", "Tidak", "Baris OAL yang dijalankan saat simulasi (Main)"],
@@ -217,6 +219,7 @@ class JsonRulesDialog(tk.Toplevel):
                 ["is_abstract", "boolean", "Ya", "true = tidak bisa dibuat instance-nya secara langsung"],
                 ["attributes", "array", "Ya", "Boleh kosong []"],
                 ["operations", "array", "Ya", "Boleh kosong []"],
+                ["ports", "array", "Tidak", "Port required/provided untuk interface message"],
                 ["state_machine", "object", "Tidak", "Hanya untuk class aktif (punya siklus hidup / state machine)"],
             ],
             [16, 14, 8, 46],
@@ -266,6 +269,23 @@ class JsonRulesDialog(tk.Toplevel):
         add_text(s3, "• initial harus nama state yang ada di states; action dijalankan saat memasuki state.")
         add_text(s3, "• Setiap event, source, dan target pada transitions harus terdaftar di events dan states.")
         add_text(s3, "• Tidak ada guard pada transisi. Pengecekan kondisi ditulis dengan if di dalam action lalu memicu event berbeda.")
+
+        add_text(s3, "Interface, port, dan pengiriman message antar-komponen:", bold=True)
+        add_code(s3, '''"interfaces": [{
+  "name": "OrderService",
+  "messages": [{
+    "name": "CancelOrder",
+    "params": [{"name": "orderId", "type": "string"}]
+  }]
+}]
+
+// Di dalam class pengirim:
+"ports": [{"name": "orders", "interface": "OrderService", "direction": "required"}]
+
+// Dalam body operasi OAL:
+send OrderService::CancelOrder(orderId: param.id);''')
+        add_text(s3, "• Setiap interface mendefinisikan messages dan parameter bertipe. Port class harus menunjuk interface yang dikenal dan berarah required atau provided.")
+        add_text(s3, "• send hanya diizinkan dari class dengan required port untuk interface tersebut. Pesan dipublikasikan ke antrean MessageBus; binding otomatis ke implementasi provided belum tersedia.")
 
         # 4. Relasi
         s4 = add_section("4. Relasi")
@@ -499,11 +519,15 @@ class XtumlApp(tk.Tk):
         self.class_panel = DiagramCanvasPanel(self.tabs)
         self.state_panel = StateDiagramPanel(self.tabs)
         self.java_panel = JavaPreviewPanel(self.tabs)
+        self.oal_panel = JavaPreviewPanel(
+            self.tabs, title="Tampilan gabungan hasil terjemahan OAL", single_file=True
+        )
         self.error_panel = ErrorPanel(self.tabs)
 
         self.tabs.add(self.class_panel, text="  Class Diagram  ")
         self.tabs.add(self.state_panel, text="  State Diagram  ")
         self.tabs.add(self.java_panel, text="  Kode Java  ")
+        self.tabs.add(self.oal_panel, text="  Implementasi OAL  ")
         self.tabs.add(self.error_panel, text="  Log & Error  ")
 
         tk.Frame(self, height=1, bg=PALETTE["border"]).pack(fill="x", side="bottom")
@@ -567,7 +591,10 @@ class XtumlApp(tk.Tk):
         self._rules_win = JsonRulesDialog(self)
 
     def open_json(self) -> None:
-        path = filedialog.askopenfilename(title="Buka model JSON", filetypes=[("JSON", "*.json"), ("Semua berkas", "*.*")])
+        path = filedialog.askopenfilename(
+            title="Buka model JSON atau UML XMI",
+            filetypes=[("Model JSON / UML XMI", "*.json *.xmi *.xml"), ("Semua berkas", "*.*")],
+        )
         if not path:
             return
         try:
@@ -610,8 +637,12 @@ class XtumlApp(tk.Tk):
             return
 
         self.class_panel.show(self.class_dl)
-        self.state_panel.set_diagrams(self.state_dls)
+        self.state_panel.set_diagrams(
+            self.state_dls,
+            {c.name: c for c in self.model.classes if c.state_machine is not None},
+        )
         self.java_panel.set_files(self.project.files, preferred="Main.java")
+        self.oal_panel.set_code(self._build_oal_preview(self.model))
         self.error_panel.show_errors(
             result.errors,
             [],
@@ -628,10 +659,44 @@ class XtumlApp(tk.Tk):
         self.class_panel.show(None)
         self.state_panel.set_diagrams({})
         self.java_panel.set_files({})
+        self.oal_panel.set_code("")
         self.error_panel.show_errors(errors)
         self.tabs.select(self.error_panel)
         n_err = sum(1 for e in errors if e.severity == "error")
         self._set_status(f"Compile gagal dengan {n_err} error. Periksa tab Log & Error.", "error")
+
+    @staticmethod
+    def _build_oal_preview(model: Model) -> str:
+        """Gabungkan Java hasil terjemahan semua body OAL ke satu tampilan."""
+        snippets: Dict[str, str] = {}
+        for cls in model.classes:
+            for op in cls.operations:
+                if op.is_abstract or not op.body:
+                    continue
+                result = translate_action(
+                    model, op.body, cls=cls,
+                    params={param.name: param.type for param in op.params},
+                    return_type=op.return_type, kind="operation", indent=0,
+                )
+                snippets[f"{cls.name}.{op.name} (operasi)"] = "\n".join(result.lines)
+            if cls.state_machine:
+                for state in cls.state_machine.states:
+                    if not state.action:
+                        continue
+                    result = translate_action(model, state.action, cls=cls, kind="state", indent=0)
+                    snippets[f"{cls.name}.{state.name} (aksi state)"] = "\n".join(result.lines)
+        if model.scenario:
+            result = translate_action(model, model.scenario, kind="scenario", indent=0)
+            snippets["Scenario"] = "\n".join(result.lines)
+        if not snippets:
+            return "// Model ini belum memiliki body OAL untuk diterjemahkan."
+        sections = [
+            "// Implementasi Java hasil terjemahan OAL.",
+            "// Potongan dikelompokkan menurut konteks asalnya; ini pratinjau gabungan, bukan berkas mandiri untuk javac.",
+        ]
+        for name, code in snippets.items():
+            sections.extend(["", f"// --- {name} ---", code])
+        return "\n".join(sections)
 
     def save_java(self) -> None:
         if not self.project:
@@ -654,7 +719,7 @@ class XtumlApp(tk.Tk):
     def export_active(self) -> None:
         idx = self.tabs.index(self.tabs.select())
         if idx == 1 and self.state_panel.current is not None:
-            dl, base = self.state_panel.current, f"state_{self.state_panel.current_name}"
+            dl, base = self.state_panel.current, self.state_panel.current_export_name
         elif self.class_dl is not None:
             dl, base = self.class_dl, "class_diagram"
         else:

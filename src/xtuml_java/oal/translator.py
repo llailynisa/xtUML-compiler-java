@@ -93,7 +93,7 @@ def translate_action(
         clean = stripped[:-1].strip() if stripped.endswith(";") else stripped
 
         # --- Kontrol alur: IF ---
-        m_if = re.fullmatch(r"if\s*(.+)", clean)
+        m_if = re.fullmatch(r"if\s*(.+)", clean, re.IGNORECASE)
         if m_if and not clean.startswith("if_"):
             try:
                 cond_j, cond_type = translate_expr(m_if.group(1), ctx)
@@ -111,7 +111,7 @@ def translate_action(
             continue
 
         # --- Kontrol alur: ELIF ---
-        m_elif = re.fullmatch(r"elif\s*(.+)", clean)
+        m_elif = re.fullmatch(r"elif\s*(.+)", clean, re.IGNORECASE)
         if m_elif:
             if block_stack and block_stack[-1] == "if":
                 cur_indent -= 1
@@ -130,7 +130,7 @@ def translate_action(
             continue
 
         # --- Kontrol alur: ELSE ---
-        if clean == "else":
+        if clean.lower() == "else":
             if block_stack and block_stack[-1] == "if":
                 cur_indent -= 1
                 emit("} else {")
@@ -141,7 +141,7 @@ def translate_action(
             continue
 
         # --- Kontrol alur: END IF ---
-        if clean == "end if":
+        if clean.lower() == "end if":
             if block_stack and block_stack[-1] == "if":
                 block_stack.pop()
                 cur_indent -= 1
@@ -152,7 +152,7 @@ def translate_action(
             continue
 
         # --- Kontrol alur: FOR EACH <item> IN <collection> ---
-        m_for = re.fullmatch(r"for\s+each\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([A-Za-z_][A-Za-z0-9_]*)", clean)
+        m_for = re.fullmatch(r"for\s+each\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([A-Za-z_][A-Za-z0-9_]*)", clean, re.IGNORECASE)
         if m_for:
             item_var, col_var = m_for.groups()
             try:
@@ -175,7 +175,7 @@ def translate_action(
             continue
 
         # --- Kontrol alur: END FOR ---
-        if clean == "end for":
+        if clean.lower() == "end for":
             if block_stack and block_stack[-1] == "for":
                 block_stack.pop()
                 cur_indent -= 1
@@ -186,7 +186,7 @@ def translate_action(
             continue
 
         # --- Kontrol alur: WHILE ---
-        m_while = re.fullmatch(r"while\s*(.+)", clean)
+        m_while = re.fullmatch(r"while\s*(.+)", clean, re.IGNORECASE)
         if m_while:
             try:
                 cond_j, cond_type = translate_expr(m_while.group(1), ctx)
@@ -202,7 +202,7 @@ def translate_action(
             continue
 
         # --- Kontrol alur: END WHILE ---
-        if clean == "end while":
+        if clean.lower() == "end while":
             if block_stack and block_stack[-1] == "while":
                 block_stack.pop()
                 cur_indent -= 1
@@ -212,9 +212,9 @@ def translate_action(
                 emit(f"// TODO: {stripped}")
             continue
 
-        if clean in ("break", "continue"):
+        if clean.lower() in ("break", "continue"):
             if any(block in ("for", "while") for block in block_stack):
-                emit(clean + ";")
+                emit(clean.lower() + ";")
             else:
                 todos.append(f"{stripped} (hanya valid di dalam loop)")
                 emit(f"// TODO: {stripped}")
