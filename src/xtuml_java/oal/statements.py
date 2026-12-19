@@ -13,7 +13,13 @@ from ..ir.model import (
     safe_ident,
     setter_name,
 )
-from .expressions import OalContext, _ordered_arguments, _split_args, is_assignable, translate_expr
+from .expressions import (
+    OalContext,
+    _ordered_arguments,
+    _split_args,
+    is_assignable,
+    translate_expr,
+)
 
 
 def _parse_chain(chain_str: str, ctx: OalContext) -> Tuple[str, TypeRef, List[Tuple[str, XtClass, Optional[str]]]]:

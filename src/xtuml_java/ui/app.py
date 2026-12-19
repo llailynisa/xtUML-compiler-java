@@ -234,12 +234,16 @@ class JsonRulesDialog(tk.Toplevel):
                 ["Teks", "string", '"type": "string"'],
                 ["Bilangan bulat", "integer", '"type": "integer"'],
                 ["Boolean", "boolean", '"type": "boolean"'],
+                ["Bilangan real", "real", '"type": "real"'],
+                ["Tanggal", "date", '"type": "date"'],
                 ["Enum", "enum:NamaEnum", '"type": "enum:SlotStatus"'],
                 ["Referensi instance", "inst_ref:KEY", '"type": "inst_ref:VEH"'],
             ],
             [22, 24, 38],
         )
-        add_text(s3, "Catatan: Tipe unique_id, decimal, date, dan int tidak diterima. Tipe real belum diuji.")
+        add_text(s3, "• real dipetakan ke double.")
+        add_text(s3, '• date dipetakan ke LocalDate; literal OAL ditulis date("YYYY-MM-DD").')
+        add_text(s3, "Catatan: Tipe unique_id, decimal, dan int tidak diterima.")
 
         add_text(s3, "Operasi:", bold=True)
         add_code(
@@ -252,7 +256,7 @@ class JsonRulesDialog(tk.Toplevel):
   "body": [ "return (self.stock >= param.qty);" ]
 }""",
         )
-        add_text(s3, "• return_type: void, boolean, atau integer.")
+        add_text(s3, "• return_type: void atau salah satu tipe atribut yang didukung.")
         add_text(s3, "• body adalah array string, satu elemen per baris OAL.")
         add_text(s3, "• Operasi abstrak memakai \"is_abstract\": true dan \"body\": []. Subclass menimpanya dengan nama yang sama.")
 

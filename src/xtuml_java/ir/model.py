@@ -26,7 +26,7 @@ JAVA_KEYWORDS: Set[str] = {
 RESERVED_CLASS_NAMES: Set[str] = {
     "XtumlObject", "Event", "Runtime", "Store", "Relationships", "Multiplicity",
     "CardinalityViolationException", "Ops", "ModelSetup", "Main", "State",
-    "String", "Object", "List", "ArrayList", "Integer", "Double", "Boolean", "Math", "System",
+    "String", "Object", "List", "ArrayList", "Integer", "Double", "Boolean", "LocalDate", "Math", "System",
 }
 
 # Nama method yang sudah dipakai Object/XtumlObject/state machine: tidak boleh dihasilkan sebagai
@@ -37,7 +37,7 @@ RESERVED_OPERATIONS: Set[str] = RESERVED_GETTERS | {
     "notifyAll", "wait", "clone", "finalize", "enter",
 }
 
-PRIMITIVE_TYPES = ("string", "integer", "boolean", "real")
+PRIMITIVE_TYPES = ("string", "integer", "boolean", "real", "date")
 IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -96,7 +96,7 @@ class Multiplicity:
 
 @dataclass(frozen=True)
 class TypeRef:
-    """kind: string|integer|boolean|real|enum|inst_ref|inst_ref_set|void"""
+    """kind: string|integer|boolean|real|date|enum|inst_ref|inst_ref_set|void"""
     kind: str
     target: Optional[str] = None  # nama enum, atau nama class / key letters
 
@@ -123,6 +123,7 @@ STRING = TypeRef("string")
 INTEGER = TypeRef("integer")
 BOOLEAN = TypeRef("boolean")
 REAL = TypeRef("real")
+DATE = TypeRef("date")
 
 
 # ---------------------------------------------------------------------------
@@ -349,6 +350,8 @@ class Model:
             return "Boolean" if boxed else "boolean"
         if k == "real":
             return "Double" if boxed else "double"
+        if k == "date":
+            return "LocalDate"
         if k == "void":
             return "void"
         if k == "enum":

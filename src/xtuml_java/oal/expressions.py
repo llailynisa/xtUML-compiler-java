@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import date as _date
 from typing import Dict, List, Optional, Set, Tuple
 
 from ..ir.model import (
     BOOLEAN,
+    DATE,
     INTEGER,
     REAL,
     STRING,
@@ -47,7 +49,7 @@ def is_assignable(model: Model, expected: TypeRef, actual: TypeRef) -> bool:
     if expected == actual:
         return True
     if actual.kind == "null":
-        return expected.kind in ("string", "enum", "inst_ref", "inst_ref_set", "event_ref")
+        return expected.kind in ("string", "date", "enum", "inst_ref", "inst_ref_set", "event_ref")
     if expected.kind == "real" and actual.kind == "integer":
         return True
     if expected.kind == "inst_ref" and actual.kind == "inst_ref":
@@ -294,6 +296,11 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
         rj, rt = translate_expr(r_code, ctx)
         if not _are_comparable(ctx.model, lt, rt):
             raise ValueError(f"Tipe {lt} dan {rt} tidak dapat dibandingkan.")
+        if lt.kind == "null" or rt.kind == "null":
+            return f"({lj} {op} {rj})", BOOLEAN
+        if lt.kind == "date" or rt.kind == "date":
+            comparison = f"java.util.Objects.equals({lj}, {rj})"
+            return (comparison if op == "==" else f"!{comparison}"), BOOLEAN
         if lt.kind == "string" or rt.kind == "string":
             eq_call = f"Ops.eq({lj}, {rj})"
             return (eq_call if op == "==" else f"!{eq_call}"), BOOLEAN
@@ -305,6 +312,8 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
         l_code, op, r_code = split
         lj, lt = translate_expr(l_code, ctx)
         rj, rt = translate_expr(r_code, ctx)
+        if lt.kind == "date" and rt.kind == "date":
+            return f"({lj}.compareTo({rj}) {op} 0)", BOOLEAN
         if not (_is_numeric(lt) and _is_numeric(rt)):
             raise ValueError(f"Operator '{op}' memerlukan operand numerik.")
         return f"({lj} {op} {rj})", BOOLEAN
@@ -371,7 +380,19 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
     if len(e) >= 2 and e.startswith('"') and e.endswith('"'):
         return e, STRING
 
-    # 12. Boolean / null / numeric literals
+    # 12. Date literal
+    m_date = re.fullmatch(r'date\s*\(\s*"([^"]+)"\s*\)', e, re.IGNORECASE)
+    if m_date:
+        value = m_date.group(1)
+        try:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                raise ValueError
+            _date.fromisoformat(value)
+        except ValueError as ex:
+            raise ValueError(f"Literal date harus berupa tanggal ISO valid (YYYY-MM-DD): {value!r}.") from ex
+        return f'LocalDate.parse("{value}")', DATE
+
+    # 13. Boolean / null / numeric literals
     if e.lower() in ("true", "false"):
         return f"Ops.bool({e.lower()})", BOOLEAN
     if e.lower() == "null":

@@ -10,43 +10,42 @@ from xtuml_java.loader.json_loader import load_from_file, load_from_text
 from xtuml_java.loader.validator import ModelValidationError
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
-PARKING_GATE_PATH = ROOT_DIR / "models" / "parking_gate.json"
+ECOMMERS_SCHEMA_PATH = ROOT_DIR / "models" / "ecommers_schema.json"
 
 
-def test_load_parking_gate_example_valid() -> None:
-    """Memastikan models/parking_gate.json berhasil dimuat ke IR tanpa error."""
-    result = load_from_file(PARKING_GATE_PATH)
+def test_load_ecommers_schema_valid() -> None:
+    """Memastikan models/ecommers_schema.json berhasil dimuat ke IR tanpa error."""
+    result = load_from_file(ECOMMERS_SCHEMA_PATH)
 
     assert result.ok is True
     assert result.errors == []
     assert result.model is not None
 
     model = result.model
-    assert model.package == "parking"
+    assert model.package == "shop"
     assert len(model.enums) == 2
-    assert len(model.classes) == 7
-    assert len(model.relationships) == 4
+    assert len(model.classes) == 8
+    assert len(model.relationships) == 5
     assert len(model.scenario) > 0
 
-    # Cek kelas abstrak & state machine Gate
-    gate = model.get_class("Gate")
-    assert gate is not None
-    assert gate.is_abstract is True
-    assert gate.state_machine is not None
-    assert gate.state_machine.initial == "Closed"
-    assert len(gate.state_machine.states) == 4
-    assert len(gate.state_machine.transitions) == 4
+    order = model.get_class("Order")
+    assert order is not None
+    assert order.state_machine is not None
+    assert order.state_machine.initial == "New"
+    assert len(order.state_machine.states) == 9
+    assert len(order.state_machine.transitions) == 10
 
     # Cek lookup via key_letters
-    veh = model.class_by_key("VEH")
-    assert veh is not None
-    assert veh.name == "Vehicle"
+    product = model.class_by_key("PROD")
+    assert product is not None
+    assert product.name == "Product"
 
     # Cek inheritance-aware helpers
-    entry = model.get_class("EntryGate")
-    assert entry is not None
-    assert model.supertype_of(entry) == gate
-    assert len(model.all_attributes(entry)) == 2
+    card_payment = model.get_class("CardPayment")
+    payment = model.get_class("Payment")
+    assert card_payment is not None and payment is not None
+    assert model.supertype_of(card_payment) == payment
+    assert len(model.all_attributes(card_payment)) == 6
 
 
 def test_invalid_json_syntax() -> None:
@@ -164,6 +163,21 @@ def test_default_key_letters_auto_generated() -> None:
     assert c1 is not None and c2 is not None
     assert c1.key_letters == "UA"
     assert c2.key_letters == "UA2"
+
+
+def test_real_and_date_are_valid_attribute_types() -> None:
+    result = load_from_text(
+        '{"package":"demo","classes":[{"name":"Record","attributes":'
+        '[{"name":"amount","type":"real"},{"name":"createdOn","type":"date"}]}]}'
+    )
+
+    assert result.ok and result.model is not None
+    record = result.model.get_class("Record")
+    assert record is not None
+    assert [(attribute.name, str(attribute.type)) for attribute in record.attributes] == [
+        ("amount", "real"),
+        ("createdOn", "date"),
+    ]
 
 
 def test_load_missing_file() -> None:

@@ -62,6 +62,7 @@ def _property_type(property_element: ET.Element, types: Dict[str, str], enums: s
         "Integer": "integer", "int": "integer", "integer": "integer",
         "Boolean": "boolean", "bool": "boolean", "boolean": "boolean",
         "Real": "real", "Double": "real", "Float": "real", "real": "real",
+        "Date": "date", "LocalDate": "date", "date": "date",
     }.get(type_name)
     if primitive:
         return primitive

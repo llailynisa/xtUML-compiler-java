@@ -67,6 +67,10 @@
           "type": "integer"
         },
         {
+          "name": "unitPrice",
+          "type": "real"
+        },
+        {
           "name": "stock",
           "type": "integer"
         },
@@ -100,6 +104,10 @@
         {
           "name": "orderNo",
           "type": "string"
+        },
+        {
+          "name": "createdOn",
+          "type": "date"
         },
         {
           "name": "totalCents",
@@ -641,10 +649,13 @@
     "create object instance prod of PROD;",
     "prod.name = \"Laptop\";",
     "prod.priceCents = 1000000;",
+    "prod.unitPrice = 999.99;",
+    "prod.unitPrice = prod.unitPrice * 0.9;",
     "prod.stock = 10;",
     "prod.category = ProductCategory::ELECTRONICS;",
     "create object instance ord of ORD;",
     "ord.orderNo = \"ORD-001\";",
+    "ord.createdOn = date(\"2026-12-19\");",
     "ord.totalCents = 0;",
     "ord.shippingAddress = \"Semarang\";",
     "ord.daysSinceDelivery = 0;",

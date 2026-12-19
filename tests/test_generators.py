@@ -12,7 +12,7 @@ import unittest
 from xtuml_java.generator.emitter import RUNTIME_FILES, generate_project, write_project
 from xtuml_java.loader.json_loader import load_from_text, load_model
 
-MODEL = load_model(ROOT / "models" / "parking_gate.json")
+MODEL = load_model(ROOT / "models" / "ecommers_schema.json")
 PROJECT = generate_project(MODEL)
 F = PROJECT.files
 MAIN_CODE = F["Main.java"]
@@ -24,8 +24,8 @@ class Generators(unittest.TestCase):
         self.assertEqual(PROJECT.todos, [])
 
     def test_single_public_class_and_package(self):
-        self.assertTrue(MAIN_CODE.startswith("package parking;"))
-        self.assertEqual(MAIN_CODE.count("package parking;"), 1)
+        self.assertTrue(MAIN_CODE.startswith("package shop;"))
+        self.assertEqual(MAIN_CODE.count("package shop;"), 1)
         # Hanya boleh ada 1 top-level public class (Main)
         top_level_publics = [
             line for line in MAIN_CODE.splitlines()
@@ -34,17 +34,18 @@ class Generators(unittest.TestCase):
         self.assertEqual(top_level_publics, ["public class Main {"])
 
     def test_enum(self):
-        self.assertIn("enum SlotStatus {\n    FREE,\n    OCCUPIED,\n    RESERVED;\n}", MAIN_CODE)
+        self.assertIn("enum PaymentMethod {\n    CARD,\n    BANK_TRANSFER;\n}", MAIN_CODE)
+        self.assertIn("enum ProductCategory {\n    ELECTRONICS,\n    FASHION,\n    FOOD;\n}", MAIN_CODE)
 
     def test_class_structure(self):
-        self.assertIn("class ParkingSlot extends XtumlObject", MAIN_CODE)
-        self.assertIn("private SlotStatus status = null;", MAIN_CODE)
-        self.assertIn("public SlotStatus getStatus()", MAIN_CODE)
-        self.assertIn("public void setStatus(SlotStatus value)", MAIN_CODE)
-        self.assertIn('return "SLOT";', MAIN_CODE)
+        self.assertIn("class Product extends XtumlObject", MAIN_CODE)
+        self.assertIn("private ProductCategory category = null;", MAIN_CODE)
+        self.assertIn("public ProductCategory getCategory()", MAIN_CODE)
+        self.assertIn("public void setCategory(ProductCategory value)", MAIN_CODE)
+        self.assertIn('return "PROD";', MAIN_CODE)
 
     def test_java_util_imports_only_when_used(self):
-        # Di parking_gate, cek apakah import berada di bagian atas file (deduplicated)
+        # Cek apakah import berada di bagian atas file (deduplicated)
         res = load_from_text(
             '{"package":"p","classes":['
             '{"name":"A","attributes":[{"name":"items","type":"inst_ref_set:B"}]},'
@@ -55,34 +56,45 @@ class Generators(unittest.TestCase):
         self.assertEqual(code.count("import java.util.List;"), 1)
         self.assertEqual(code.count("import java.util.ArrayList;"), 1)
 
+    def test_real_and_date_java_types_and_imports(self):
+        res = load_from_text(
+            '{"package":"p","classes":[{"name":"A","attributes":'
+            '[{"name":"amount","type":"real"},{"name":"createdOn","type":"date"}]}]}'
+        )
+        self.assertTrue(res.ok)
+        code = generate_project(res.model).files["Main.java"]
+        self.assertIn("import java.time.LocalDate;", code)
+        self.assertIn("private double amount = 0.0;", code)
+        self.assertIn("private LocalDate createdOn = null;", code)
+
     def test_generalization(self):
-        self.assertIn("abstract class Gate extends XtumlObject", MAIN_CODE)
-        self.assertIn("public abstract void handleVehicle(Vehicle veh);", MAIN_CODE)
-        self.assertIn("class EntryGate extends Gate", MAIN_CODE)
-        self.assertIn("@Override\n    public void handleVehicle(Vehicle veh)", MAIN_CODE)
+        self.assertIn("abstract class Payment extends XtumlObject", MAIN_CODE)
+        self.assertIn("public abstract boolean validate();", MAIN_CODE)
+        self.assertIn("class CardPayment extends Payment", MAIN_CODE)
+        self.assertIn("@Override\n    public boolean validate()", MAIN_CODE)
 
     def test_model_setup_registers_relations_with_multiplicity(self):
-        self.assertIn('Relationships.defineBinary("R1", ParkingLot.class, "1", "contains", ParkingSlot.class, "0..*", "is in");', MAIN_CODE)
-        self.assertIn('"R2", ParkingLot.class, "1", "operates", Gate.class, "1..*", "operated by"', MAIN_CODE)
-        self.assertIn('Relationships.defineAssociative("R4", Vehicle.class, "0..*"', MAIN_CODE)
-        self.assertIn("ParkingSession.class);", MAIN_CODE)
-        self.assertIn('Relationships.defineGeneralization("R5", Gate.class, EntryGate.class, ExitGate.class);', MAIN_CODE)
+        self.assertIn('Relationships.defineBinary("R1", Customer.class, "1", "places", Order.class, "0..*", "is placed by");', MAIN_CODE)
+        self.assertIn('"R2", Order.class, "1", "is paid by", Payment.class, "1", "pays for"', MAIN_CODE)
+        self.assertIn('Relationships.defineAssociative("R3", Order.class, "0..*"', MAIN_CODE)
+        self.assertIn("OrderLine.class);", MAIN_CODE)
+        self.assertIn('Relationships.defineGeneralization("R5", Payment.class, CardPayment.class, BankTransfer.class);', MAIN_CODE)
 
     def test_state_machine_members(self):
         for needle in (
             "public enum State {",
-            'CLOSED("Closed"),',
-            "protected State currentState = State.CLOSED;",
+            'NEW("New"),',
+            "protected State currentState = State.NEW;",
             "public void dispatch(Event event)",
             "private void enter(State next, Event rcvd_evt)",
-            "private void action_Opening(Event rcvd_evt)",
-            'event.getName().equals("VehicleDetected")',
+            "private void action_Paid(Event rcvd_evt)",
+            'event.getName().equals("Pay")',
         ):
             self.assertIn(needle, MAIN_CODE)
 
-        # Pastikan EntryGate tidak mendefinisikan dispatch sendiri (mewarisi dari Gate)
-        entry_gate_section = MAIN_CODE.split("class EntryGate extends Gate")[1].split("class ExitGate extends Gate")[0]
-        self.assertNotIn("dispatch", entry_gate_section)
+        # Pastikan CardPayment mewarisi dispatch dari Payment.
+        card_payment_section = MAIN_CODE.split("class CardPayment extends Payment")[1].split("class BankTransfer extends Payment")[0]
+        self.assertNotIn("dispatch", card_payment_section)
 
     def test_runtime_included_without_old_package(self):
         for class_decl in (
@@ -109,7 +121,7 @@ class Generators(unittest.TestCase):
             self.assertEqual(list(Path(tmp).iterdir()), [])
             written = write_project(proj, tmp)
             self.assertEqual(len(written), 1)
-            self.assertTrue((Path(tmp) / "parking" / "Main.java").exists())
+            self.assertTrue((Path(tmp) / "shop" / "Main.java").exists())
 
     def test_nested_package_directory(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -18,6 +18,8 @@ SAMPLE_XMI = '''<?xml version="1.0" encoding="UTF-8"?>
   <uml:Model xmi:id="model1" name="ShopModel">
     <packagedElement xmi:type="uml:PrimitiveType" xmi:id="stringType" name="String"/>
     <packagedElement xmi:type="uml:PrimitiveType" xmi:id="intType" name="Integer"/>
+    <packagedElement xmi:type="uml:PrimitiveType" xmi:id="realType" name="Real"/>
+    <packagedElement xmi:type="uml:PrimitiveType" xmi:id="dateType" name="Date"/>
     <packagedElement xmi:type="uml:Enumeration" xmi:id="enum1" name="OrderStatus">
       <ownedLiteral xmi:type="uml:EnumerationLiteral" xmi:id="lit1" name="NEW"/>
       <ownedLiteral xmi:type="uml:EnumerationLiteral" xmi:id="lit2" name="PAID"/>
@@ -28,6 +30,8 @@ SAMPLE_XMI = '''<?xml version="1.0" encoding="UTF-8"?>
     <packagedElement xmi:type="uml:Class" xmi:id="order" name="Order">
       <ownedAttribute xmi:type="uml:Property" xmi:id="orderId" name="orderId" type="stringType"/>
       <ownedAttribute xmi:type="uml:Property" xmi:id="orderStatus" name="status" type="enum1"/>
+      <ownedAttribute xmi:type="uml:Property" xmi:id="orderAmount" name="amount" type="realType"/>
+      <ownedAttribute xmi:type="uml:Property" xmi:id="orderDate" name="createdOn" type="dateType"/>
       <ownedOperation xmi:type="uml:Operation" xmi:id="pay" name="pay">
         <ownedParameter xmi:type="uml:Parameter" xmi:id="amount" name="amount" type="intType" direction="in"/>
         <ownedParameter xmi:type="uml:Parameter" xmi:id="result" name="result" type="stringType" direction="return"/>
@@ -57,7 +61,8 @@ def test_import_xmi_class_model_into_project_ir() -> None:
     order = model.get_class("Order")
     assert order is not None
     assert [(attribute.name, str(attribute.type)) for attribute in order.attributes] == [
-        ("orderId", "string"), ("status", "enum:OrderStatus")
+        ("orderId", "string"), ("status", "enum:OrderStatus"),
+        ("amount", "real"), ("createdOn", "date")
     ]
     assert order.operations[0].params[0].name == "amount"
     assert order.operations[0].return_type.kind == "string"

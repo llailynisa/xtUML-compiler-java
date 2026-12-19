@@ -56,6 +56,8 @@ def generate_class(model: Model, cls: XtClass, todos: Optional[List[str]] = None
         imports.append("import java.util.List;")
     if any("ArrayList<" in line for line in L):
         imports.append("import java.util.ArrayList;")
+    if any("LocalDate" in line for line in L):
+        imports.append("import java.time.LocalDate;")
     if imports:
         L[2:2] = imports + [""]
     return "\n".join(L) + "\n"

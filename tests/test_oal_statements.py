@@ -9,11 +9,11 @@ from xtuml_java.loader.json_loader import load_from_file, load_from_text
 from xtuml_java.oal.translator import translate_action
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
-PARKING_GATE_PATH = ROOT_DIR / "models" / "parking_gate.json"
+ECOMMERS_SCHEMA_PATH = ROOT_DIR / "models" / "ecommers_schema.json"
 
 
-def _load_parking_model():
-    res = load_from_file(PARKING_GATE_PATH)
+def _load_ecommers_model():
+    res = load_from_file(ECOMMERS_SCHEMA_PATH)
     assert res.ok and res.model is not None
     return res.model
 
@@ -28,17 +28,17 @@ def _minimal_oal_model() -> Model:
     )
 
 
-def test_oal_entry_gate_handle_vehicle() -> None:
-    """Menguji select instances, if not_empty, enum, create object, relate using, dan generate."""
-    model = _load_parking_model()
-    entry_cls = model.get_class("EntryGate")
-    assert entry_cls is not None
-    op = entry_cls.operations[0]
+def test_oal_order_compute_total_navigates_association_class() -> None:
+    """Menguji navigasi association class dan loop pada operasi Order.computeTotal."""
+    model = _load_ecommers_model()
+    order = model.get_class("Order")
+    assert order is not None
+    op = next(operation for operation in order.operations if operation.name == "computeTotal")
 
     res = translate_action(
         model,
         op.body,
-        cls=entry_cls,
+        cls=order,
         params={p.name: p.type for p in op.params},
         return_type=op.return_type,
         kind="operation",
@@ -47,67 +47,63 @@ def test_oal_entry_gate_handle_vehicle() -> None:
 
     assert res.todos == []
     code = "\n".join(res.lines)
-    assert "ParkingSlot slot = Store.selectAny(ParkingSlot.class, selected -> (selected.getStatus() == SlotStatus.FREE));" in code
-    assert "if (Ops.notEmpty(slot)) {" in code
-    assert "slot.setStatus(SlotStatus.OCCUPIED);" in code
-    assert "ParkingSession session = new ParkingSession();" in code
-    assert 'Relationships.relate("R4", veh, slot, session);' in code
-    assert 'Runtime.generate(this, new Event("VehicleDetected"));' in code
+    assert "int total = 0;" in code
+    assert 'List<OrderLine> lines = Relationships.navigate(this, "R3", OrderLine.class, null);' in code
+    assert "for (OrderLine line : lines) {" in code
+    assert "total = (total + (line.getQuantity() * line.getUnitPriceCents()));" in code
+    assert "return total;" in code
 
 
-def test_oal_exit_gate_navigation_and_string_equality() -> None:
-    """Menguji navigasi association class (related by) dan nested if."""
-    model = _load_parking_model()
-    exit_cls = model.get_class("ExitGate")
-    assert exit_cls is not None
-    op = exit_cls.operations[0]
+def test_oal_order_paid_state_updates_product_and_generates_event() -> None:
+    model = _load_ecommers_model()
+    order = model.get_class("Order")
+    assert order is not None and order.state_machine is not None
+    paid_state = next(state for state in order.state_machine.states if state.name == "Paid")
 
     res = translate_action(
         model,
-        op.body,
-        cls=exit_cls,
-        params={p.name: p.type for p in op.params},
-        return_type=op.return_type,
-        kind="operation",
+        paid_state.action,
+        cls=order,
+        kind="state",
         indent=2,
     )
 
     assert res.todos == []
     code = "\n".join(res.lines)
-    assert 'ParkingSession session = Ops.one(Relationships.navigate(veh, "R4", ParkingSession.class, null));' in code
-    assert 'ParkingSlot slot = Ops.one(Relationships.navigate(veh, "R4", ParkingSlot.class, null));' in code
-    assert 'Runtime.generate(session, new Event("Exited"));' in code
+    assert 'Product prod = Ops.one(Relationships.navigate(line, "R3", Product.class, null));' in code
+    assert "prod.setStock((prod.getStock() - line.getQuantity()));" in code
+    assert 'Runtime.generate(this, new Event("Pack"));' in code
 
 
 def test_oal_select_one_from_instances_uses_exactly_one_selection() -> None:
-    model = _load_parking_model()
-    gate_cls = model.get_class("Gate")
-    assert gate_cls is not None
+    model = _load_ecommers_model()
+    order = model.get_class("Order")
+    assert order is not None
 
     res = translate_action(
         model,
-        ["select one gate from instances of Gate where selected.isOpen == true;"],
-        cls=gate_cls,
+        ["select one product from instances of Product where selected.stock > 0;"],
+        cls=order,
     )
 
     assert res.todos == []
     assert (
-        "Gate gate = Store.selectOne(Gate.class, "
-        "selected -> (selected.getIsOpen() == Ops.bool(true)));"
+        "Product product = Store.selectOne(Product.class, "
+        "selected -> (selected.getStock() > 0));"
     ) in "\n".join(res.lines)
 
 
 def test_oal_state_action_rcvd_evt_and_string_eq() -> None:
     """Menguji pembacaan rcvd_evt.param dan perbandingan string via Ops.eq."""
-    model = _load_parking_model()
-    gate_cls = model.get_class("Gate")
+    model = _load_ecommers_model()
+    gate_cls = model.get_class("Order")
     assert gate_cls is not None
 
     oal = [
-        'if (self.gateId == "GATE-1" and rcvd_evt.code > 0)',
-        '  self.isOpen = true;',
+        'if (self.orderNo == "ORD-1" and rcvd_evt.code > 0)',
+        "  self.daysSinceDelivery = 1;",
         'else',
-        '  self.isOpen = false;',
+        "  self.daysSinceDelivery = 0;",
         'end if;',
     ]
     res = translate_action(
@@ -121,14 +117,14 @@ def test_oal_state_action_rcvd_evt_and_string_eq() -> None:
 
     assert res.todos == []
     code = "\n".join(res.lines)
-    assert 'Ops.eq(this.getGateId(), "GATE-1")' in code
+    assert 'Ops.eq(this.getOrderNo(), "ORD-1")' in code
     assert '((Integer) rcvd_evt.get("code")) > 0' in code
-    assert "this.setIsOpen(Ops.bool(true));" in code
+    assert "this.setDaysSinceDelivery(1);" in code
 
 
 def test_oal_while_loop_and_unary_numeric_signs() -> None:
-    model = _load_parking_model()
-    lot_cls = model.get_class("ParkingLot")
+    model = _load_ecommers_model()
+    lot_cls = model.get_class("Order")
     assert lot_cls is not None
 
     res = translate_action(
@@ -155,15 +151,59 @@ def test_oal_while_loop_and_unary_numeric_signs() -> None:
     assert "int positive = (+remaining);" in code
 
 
+def test_oal_real_arithmetic_and_date_literal() -> None:
+    loaded = load_from_text(
+        '{"package":"typed","classes":[{"name":"Record","attributes":'
+        '[{"name":"amount","type":"real"},{"name":"createdOn","type":"date"}]}]}'
+    )
+    assert loaded.ok and loaded.model is not None
+    record = loaded.model.get_class("Record")
+    assert record is not None
+
+    result = translate_action(
+        loaded.model,
+        [
+            "self.amount = self.amount / 3.0;",
+            'self.createdOn = date("2026-12-19");',
+            "isLarge = self.amount > 1.25;",
+        ],
+        cls=record,
+    )
+
+    assert result.todos == []
+    code = "\n".join(result.lines)
+    assert "this.setAmount((this.getAmount() / 3.0));" in code
+    assert 'this.setCreatedOn(LocalDate.parse("2026-12-19"));' in code
+    assert "boolean isLarge = (this.getAmount() > 1.25);" in code
+
+
+def test_oal_rejects_invalid_date_literal() -> None:
+    loaded = load_from_text(
+        '{"package":"typed","classes":[{"name":"Record","attributes":[{"name":"createdOn","type":"date"}]}]}'
+    )
+    assert loaded.ok and loaded.model is not None
+    record = loaded.model.get_class("Record")
+    assert record is not None
+
+    result = translate_action(
+        loaded.model,
+        ['self.createdOn = date("2026-02-30");'],
+        cls=record,
+    )
+
+    assert len(result.todos) == 1
+    assert "tanggal ISO valid" in result.todos[0]
+
+
 def test_oal_inline_statements_loop_control_and_invoke() -> None:
-    model = _load_parking_model()
-    entry_cls = model.get_class("EntryGate")
-    assert entry_cls is not None
-    vehicle_type = TypeRef("inst_ref", "Vehicle")
+    model = _load_ecommers_model()
+    order = model.get_class("Order")
+    assert order is not None
 
     res = translate_action(
         model,
         [
+            "select many products from instances of Product;",
             "remaining = 2; remaining = remaining + 1;",
             "while (remaining > 0)",
             "if (remaining == 1)",
@@ -171,10 +211,9 @@ def test_oal_inline_statements_loop_control_and_invoke() -> None:
             "end if;",
             "remaining = remaining - 1; break;",
             "end while;",
-            "invoke self.handleVehicle(veh);",
+            "invoke self.computeTotal();",
         ],
-        cls=entry_cls,
-        params={"veh": vehicle_type},
+        cls=order,
         kind="operation",
     )
 
@@ -184,45 +223,50 @@ def test_oal_inline_statements_loop_control_and_invoke() -> None:
     assert "while ((remaining > 0)) {" in code
     assert "continue;" in code
     assert "break;" in code
-    assert "this.handleVehicle(veh);" in code
+    assert "this.computeTotal();" in code
 
 
 def test_oal_statement_lexer_preserves_string_semicolons_and_not_call_syntax() -> None:
-    model = _load_parking_model()
-    gate_cls = model.get_class("Gate")
+    model = _load_ecommers_model()
+    gate_cls = model.get_class("Order")
     assert gate_cls is not None
 
     res = translate_action(
         model,
-        ['self.gateId = "G-1;A";', "if not(self.isOpen)", "end if;"],
+        ['self.orderNo = "G-1;A";', "if not(true)", "end if;"],
         cls=gate_cls,
     )
 
     assert res.todos == []
     code = "\n".join(res.lines)
-    assert 'this.setGateId("G-1;A");' in code
-    assert "if ((!this.getIsOpen())) {" in code
+    assert 'this.setOrderNo("G-1;A");' in code
+    assert "if ((!Ops.bool(true))) {" in code
 
 
 def test_oal_named_operation_arguments_and_boolean_condition_validation() -> None:
-    model = _load_parking_model()
-    entry_cls = model.get_class("EntryGate")
-    assert entry_cls is not None
+    loaded = load_from_text(
+        '{"package":"oalargs","classes":[{"name":"Worker","operations":[{"name":"setValue",'
+        '"params":[{"name":"value","type":"integer"}],"body":[]}]}]}'
+    )
+    assert loaded.ok and loaded.model is not None
+    model = loaded.model
+    worker = model.get_class("Worker")
+    assert worker is not None
 
     res = translate_action(
         model,
         [
-            "self.handleVehicle(veh: vehicle);",
+            "self.setValue(value: value);",
             "if (1)",
-            "  self.handleVehicle(vehicle);",
+            "  self.setValue(value);",
             "end if;",
         ],
-        cls=entry_cls,
-        params={"vehicle": TypeRef("inst_ref", "Vehicle")},
+        cls=worker,
+        params={"value": INTEGER},
         kind="operation",
     )
 
-    assert "this.handleVehicle(vehicle);" in "\n".join(res.lines)
+    assert "this.setValue(value);" in "\n".join(res.lines)
     assert len(res.todos) == 1
     assert "Kondisi if harus bertipe boolean" in res.todos[0]
 
@@ -298,34 +342,34 @@ def test_oal_named_arguments_are_ordered_and_event_params_are_checked() -> None:
 
 
 def test_oal_rejects_type_incompatible_assignments() -> None:
-    model = _load_parking_model()
-    gate_cls = model.get_class("Gate")
-    assert gate_cls is not None
+    model = _load_ecommers_model()
+    order = model.get_class("Order")
+    assert order is not None
 
-    res = translate_action(model, ['self.isOpen = "yes";'], cls=gate_cls)
+    res = translate_action(model, ['self.daysSinceDelivery = "yes";'], cls=order)
 
     assert len(res.todos) == 1
-    assert "Tipe nilai tidak cocok dengan atribut 'isOpen'" in res.todos[0]
+    assert "Tipe nilai tidak cocok dengan atribut 'daysSinceDelivery'" in res.todos[0]
 
 def test_oal_unknown_statement_falls_back_to_todo_comment() -> None:
     """Baris OAL yang tidak dikenali menghasilkan komentar // TODO tanpa memicu crash."""
-    model = _load_parking_model()
-    lot_cls = model.get_class("ParkingLot")
-    assert lot_cls is not None
+    model = _load_ecommers_model()
+    product = model.get_class("Product")
+    assert product is not None
 
     oal = [
         'self.name = "Central";',
         "invoke magic_unsupported_syntax(123);",
-        "self.capacity = 100;",
+        "self.stock = 100;",
     ]
-    res = translate_action(model, oal, cls=lot_cls, kind="operation", indent=2)
+    res = translate_action(model, oal, cls=product, kind="operation", indent=2)
 
     assert len(res.todos) == 1
     assert "invoke magic_unsupported_syntax(123);" in res.todos[0]
     code = "\n".join(res.lines)
     assert 'this.setName("Central");' in code
     assert "// TODO: invoke magic_unsupported_syntax(123);" in code
-    assert "this.setCapacity(100);" in code
+    assert "this.setStock(100);" in code
 
 
 def test_oal_collection_builtins_translate_for_instance_references() -> None:

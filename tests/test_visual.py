@@ -9,22 +9,22 @@ from xtuml_java.visual.layout import DrawList, Ellipse, Line, Rect, Text
 from xtuml_java.visual.state_diagram import build_state_diagram
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
-PARKING_GATE_PATH = ROOT_DIR / "models" / "parking_gate.json"
+ECOMMERS_SCHEMA_PATH = ROOT_DIR / "models" / "ecommers_schema.json"
 
 
 def _texts(dl: DrawList) -> list[str]:
     return [it.text for it in dl.items if isinstance(it, Text)]
 
 
-def test_build_state_diagram_for_parking_gate() -> None:
-    """Memastikan State Diagram Gate dan ParkingSession dirender lengkap ke DrawList."""
-    res = load_from_file(PARKING_GATE_PATH)
+def test_build_state_diagram_for_ecommers_order() -> None:
+    """Memastikan State Diagram Order pada ecommers schema dirender lengkap."""
+    res = load_from_file(ECOMMERS_SCHEMA_PATH)
     assert res.ok and res.model is not None
 
-    gate_cls = res.model.get_class("Gate")
-    assert gate_cls is not None and gate_cls.state_machine is not None
+    order = res.model.get_class("Order")
+    assert order is not None and order.state_machine is not None
 
-    dl = build_state_diagram(gate_cls.state_machine, gate_cls.name)
+    dl = build_state_diagram(order.state_machine, order.name)
     assert isinstance(dl, DrawList)
     assert dl.width > 0
     assert dl.height > 0
@@ -35,10 +35,10 @@ def test_build_state_diagram_for_parking_gate() -> None:
     assert any(isinstance(it, Line) for it in dl.items)
 
     labels = _texts(dl)
-    assert "State Machine: Gate" in labels
-    for state_name in ("Closed", "Opening", "Open", "Closing"):
+    assert "State Machine: Order" in labels
+    for state_name in ("New", "Paid", "Packed", "Shipped", "Delivered"):
         assert state_name in labels
-    for event_name in ("VehicleDetected", "BarrierUp", "VehicleCleared", "BarrierDown"):
+    for event_name in ("Pay", "Pack", "Ship", "ConfirmDelivery", "Cancel"):
         assert event_name in labels
 
 
