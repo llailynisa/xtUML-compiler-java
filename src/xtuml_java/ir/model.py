@@ -26,7 +26,7 @@ JAVA_KEYWORDS: Set[str] = {
 RESERVED_CLASS_NAMES: Set[str] = {
     "XtumlObject", "Event", "Runtime", "Store", "Relationships", "Multiplicity",
     "CardinalityViolationException", "Ops", "ModelSetup", "Main", "State",
-    "String", "Object", "List", "ArrayList", "Integer", "Double", "Boolean", "LocalDate", "Math", "System",
+    "String", "Object", "List", "ArrayList", "Integer", "Double", "Boolean", "LocalDate", "Instant", "Math", "System",
 }
 
 # Nama method yang sudah dipakai Object/XtumlObject/state machine: tidak boleh dihasilkan sebagai
@@ -37,7 +37,16 @@ RESERVED_OPERATIONS: Set[str] = RESERVED_GETTERS | {
     "notifyAll", "wait", "clone", "finalize", "enter",
 }
 
-PRIMITIVE_TYPES = ("string", "integer", "boolean", "real", "date")
+PRIMITIVE_TYPES = ("string", "integer", "boolean", "real", "date", "timestamp")
+OAL_KEYWORDS: Set[str] = {
+    "across", "and", "any", "assign", "assigner", "break", "bridge", "by",
+    "cardinality", "class", "continue", "create", "creator", "delete", "each",
+    "elif", "else", "empty", "end", "event", "false", "for", "from",
+    "generate", "if", "in", "instance", "instances", "many", "not",
+    "not_empty", "object", "of", "one", "or", "param", "rcvd_evt", "relate",
+    "related", "return", "select", "selected", "self", "send", "sender", "to",
+    "transform", "true", "unrelate", "using", "where", "while",
+}
 IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -96,7 +105,7 @@ class Multiplicity:
 
 @dataclass(frozen=True)
 class TypeRef:
-    """kind: string|integer|boolean|real|date|enum|inst_ref|inst_ref_set|void"""
+    """kind: string|integer|boolean|real|date|timestamp|enum|inst_ref|inst_ref_set|void"""
     kind: str
     target: Optional[str] = None  # nama enum, atau nama class / key letters
 
@@ -124,6 +133,7 @@ INTEGER = TypeRef("integer")
 BOOLEAN = TypeRef("boolean")
 REAL = TypeRef("real")
 DATE = TypeRef("date")
+TIMESTAMP = TypeRef("timestamp")
 
 
 # ---------------------------------------------------------------------------
@@ -161,6 +171,7 @@ class Operation:
 class EventDef:
     name: str
     params: List[Parameter] = field(default_factory=list)
+    label: Optional[str] = None
 
 
 @dataclass
@@ -173,6 +184,31 @@ class InterfaceMessage:
 class InterfaceDef:
     name: str
     messages: List[InterfaceMessage] = field(default_factory=list)
+
+
+@dataclass
+class ExternalBridge:
+    name: str
+    java_method: str
+    params: List[Parameter] = field(default_factory=list)
+    return_type: TypeRef = field(default_factory=lambda: VOID)
+
+
+@dataclass
+class ExternalEntity:
+    name: str
+    java_class: str
+    bridges: List[ExternalBridge] = field(default_factory=list)
+
+
+@dataclass
+class TransformOperation:
+    class_name: str
+    name: str
+    java_class: str
+    java_method: str
+    params: List[Parameter] = field(default_factory=list)
+    return_type: TypeRef = field(default_factory=lambda: VOID)
 
 
 @dataclass
@@ -201,12 +237,13 @@ class StateMachine:
     states: List[State] = field(default_factory=list)
     events: List[EventDef] = field(default_factory=list)
     transitions: List[Transition] = field(default_factory=list)
+    scope: str = "instance"  # instance | class | assigner
 
     def state(self, name: str) -> Optional[State]:
         return next((s for s in self.states if s.name == name), None)
 
     def event(self, name: str) -> Optional[EventDef]:
-        return next((e for e in self.events if e.name == name), None)
+        return next((e for e in self.events if e.name == name or e.label == name), None)
 
 
 @dataclass
@@ -245,6 +282,8 @@ class Model:
     relationships: List[Relationship] = field(default_factory=list)
     scenario: List[str] = field(default_factory=list)  # OAL untuk Main.java
     interfaces: List[InterfaceDef] = field(default_factory=list)
+    external_entities: List[ExternalEntity] = field(default_factory=list)
+    transforms: List[TransformOperation] = field(default_factory=list)
 
     # ---- lookup -----------------------------------------------------------
     def get_class(self, name: str) -> Optional[XtClass]:
@@ -262,8 +301,33 @@ class Model:
     def get_interface(self, name: str) -> Optional[InterfaceDef]:
         return next((interface for interface in self.interfaces if interface.name == name), None)
 
+    def get_external_entity(self, name: str) -> Optional[ExternalEntity]:
+        return next((entity for entity in self.external_entities if entity.name == name), None)
+
+    def get_transform(self, class_name: str, name: str) -> Optional[TransformOperation]:
+        return next(
+            (operation for operation in self.transforms
+             if operation.class_name == class_name and operation.name == name),
+            None,
+        )
+
     def get_relationship(self, rel_id: str) -> Optional[Relationship]:
         return next((r for r in self.relationships if r.rel_id == rel_id), None)
+
+    def find_event(self, class_ref: str, event_ref: str) -> Optional[tuple[XtClass, EventDef]]:
+        owner = self.resolve_class(class_ref)
+        if owner and owner.state_machine:
+            event = owner.state_machine.event(event_ref)
+            if event:
+                return owner, event
+        matches = [
+            (cls, event)
+            for cls in self.classes
+            if cls.state_machine
+            for event in cls.state_machine.events
+            if event.label == class_ref and (event.name == event_ref or event.label == event_ref)
+        ]
+        return matches[0] if len(matches) == 1 else None
 
     # ---- generalisasi -----------------------------------------------------
     def supertype_of(self, cls: XtClass) -> Optional[XtClass]:
@@ -352,6 +416,10 @@ class Model:
             return "Double" if boxed else "double"
         if k == "date":
             return "LocalDate"
+        if k == "timestamp":
+            return "Instant"
+        if k == "event_ref":
+            return "Event"
         if k == "void":
             return "void"
         if k == "enum":

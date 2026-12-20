@@ -236,6 +236,7 @@ class JsonRulesDialog(tk.Toplevel):
                 ["Boolean", "boolean", '"type": "boolean"'],
                 ["Bilangan real", "real", '"type": "real"'],
                 ["Tanggal", "date", '"type": "date"'],
+                ["Timestamp", "timestamp", '"type": "timestamp"'],
                 ["Enum", "enum:NamaEnum", '"type": "enum:SlotStatus"'],
                 ["Referensi instance", "inst_ref:KEY", '"type": "inst_ref:VEH"'],
             ],
@@ -243,6 +244,7 @@ class JsonRulesDialog(tk.Toplevel):
         )
         add_text(s3, "• real dipetakan ke double.")
         add_text(s3, '• date dipetakan ke LocalDate; literal OAL ditulis date("YYYY-MM-DD").')
+        add_text(s3, '• timestamp dipetakan ke Instant; literal OAL ditulis timestamp("YYYY-MM-DDTHH:MM:SSZ").')
         add_text(s3, "Catatan: Tipe unique_id, decimal, dan int tidak diterima.")
 
         add_text(s3, "Operasi:", bold=True)

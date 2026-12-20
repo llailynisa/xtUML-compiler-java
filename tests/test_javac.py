@@ -182,7 +182,7 @@ def test_oal_while_and_unary_arithmetic_compile(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(not HAS_JDK, reason="JDK (javac/java) tidak tersedia di PATH")
-def test_real_and_local_date_generate_compilable_java(tmp_path: Path) -> None:
+def test_real_date_and_timestamp_generate_compilable_java(tmp_path: Path) -> None:
     model_data = {
         "package": "typedcompile",
         "classes": [
@@ -191,6 +191,7 @@ def test_real_and_local_date_generate_compilable_java(tmp_path: Path) -> None:
                 "attributes": [
                     {"name": "amount", "type": "real"},
                     {"name": "createdOn", "type": "date"},
+                    {"name": "createdAt", "type": "timestamp"},
                 ],
                 "operations": [
                     {
@@ -199,6 +200,7 @@ def test_real_and_local_date_generate_compilable_java(tmp_path: Path) -> None:
                         "body": [
                             "self.amount = self.amount + param.delta;",
                             'self.createdOn = date("2026-12-19");',
+                            'self.createdAt = timestamp("2026-12-20T02:35:00Z");',
                             "self.amount = self.amount / 3;",
                         ],
                     }
@@ -217,6 +219,94 @@ def test_real_and_local_date_generate_compilable_java(tmp_path: Path) -> None:
     generated = write_project(generate_project(loaded.model), tmp_path / "out")
     compile_result = subprocess.run(["javac", *[str(path) for path in generated]], capture_output=True, text=True)
     assert compile_result.returncode == 0, compile_result.stderr
+
+
+@pytest.mark.skipif(not HAS_JDK, reason="JDK (javac/java) tidak tersedia di PATH")
+def test_bridge_transform_class_and_creator_events_compile_and_run(tmp_path: Path) -> None:
+    model_data = {
+        "package": "oal52",
+        "classes": [
+            {
+                "name": "Counter",
+                "key_letters": "CNT",
+                "state_machine": {
+                    "scope": "assigner",
+                    "initial": "Waiting",
+                    "states": [{"name": "Waiting"}, {"name": "Active"}],
+                    "events": [{"name": "Activate"}],
+                    "transitions": [{"source": "Waiting", "event": "Activate", "target": "Active"}],
+                },
+            },
+            {
+                "name": "Item",
+                "key_letters": "ITM",
+                "attributes": [{"name": "amount", "type": "integer"}],
+                "state_machine": {
+                    "initial": "New",
+                    "states": [
+                        {"name": "New"},
+                        {"name": "Created", "action": ["self.amount = rcvd_evt.amount;"]},
+                    ],
+                    "events": [{
+                        "name": "Create item",
+                        "label": "I1",
+                        "params": [{"name": "amount", "type": "integer"}],
+                    }],
+                    "transitions": [{"source": "New", "event": "Create item", "target": "Created"}],
+                },
+            },
+            {
+                "name": "Controller",
+                "operations": [{
+                    "name": "launch",
+                    "params": [{"name": "value", "type": "integer"}],
+                    "return_type": "integer",
+                    "body": [
+                        "raw = bridge MathOps::abs(param.value);",
+                        "normalized = transform Controller::normalize(raw);",
+                        "generate CNT:Activate() to CNT class for 1;",
+                        "generate I1: 'Create item' (amount: normalized) to ITM creator;",
+                        "create event instance second of I1: 'Create item' (amount: normalized);",
+                        "generate second to ITM creator;",
+                        "return normalized;",
+                    ],
+                }],
+            },
+        ],
+        "external_entities": [{
+            "name": "MathOps",
+            "java_class": "java.lang.Math",
+            "bridges": [{
+                "name": "abs",
+                "params": [{"name": "value", "type": "integer"}],
+                "return_type": "integer",
+            }],
+        }],
+        "transforms": [{
+            "class_name": "Controller",
+            "name": "normalize",
+            "java_class": "java.lang.Math",
+            "java_method": "abs",
+            "params": [{"name": "value", "type": "integer"}],
+            "return_type": "integer",
+        }],
+        "scenario": [
+            "create object instance controller of Controller;",
+            "controller.launch(-5);",
+        ],
+    }
+
+    loaded = load_from_text(json.dumps(model_data))
+    assert loaded.ok and loaded.model is not None, loaded.errors
+    out_dir = tmp_path / "out"
+    written = write_project(generate_project(loaded.model), out_dir)
+    compile_result = subprocess.run(["javac", *[str(path) for path in written]], capture_output=True, text=True)
+    assert compile_result.returncode == 0, compile_result.stderr
+
+    run_result = subprocess.run(["java", "-cp", str(out_dir), "oal52.Main"], capture_output=True, text=True)
+    assert run_result.returncode == 0, run_result.stderr
+    assert "Counter#" in run_result.stdout and "-> Active" in run_result.stdout
+    assert "Item#" in run_result.stdout and "-> Created" in run_result.stdout
 
 
 @pytest.mark.skipif(not HAS_JDK, reason="JDK (javac/java) tidak tersedia di PATH")

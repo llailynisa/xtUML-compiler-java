@@ -1,6 +1,7 @@
 """Validator skema & semantik model xtUML (JSON) sebelum dipetakan ke IR."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Set
 
@@ -29,6 +30,13 @@ def _check_ident(name: Any, path: str, errors: List[ModelValidationError], label
         return False
     if not IDENT_RE.fullmatch(name):
         errors.append(ModelValidationError(path, f"{label} '{name}' harus berupa identifier valid (huruf/angka/underscore, tidak diawali angka)."))
+        return False
+    return True
+
+
+def _check_java_class(name: Any, path: str, errors: List[ModelValidationError]) -> bool:
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", name):
+        errors.append(ModelValidationError(path, "Nama Java class harus berupa nama class yang valid (boleh fully qualified)."))
         return False
     return True
 
@@ -182,6 +190,102 @@ def validate_raw_model(data: Any) -> List[ModelValidationError]:
             message_index[message_name] = message
         declared_interfaces[name] = message_index
 
+    external_entities_raw = data.get("external_entities", [])
+    declared_external_entities: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    if not isinstance(external_entities_raw, list):
+        errors.append(ModelValidationError("external_entities", "Field 'external_entities' harus berupa list."))
+        external_entities_raw = []
+    for i, entity in enumerate(external_entities_raw):
+        epath = f"external_entities[{i}]"
+        if not isinstance(entity, dict):
+            errors.append(ModelValidationError(epath, "External entity harus berupa objek."))
+            continue
+        name = entity.get("name")
+        if not _check_ident(name, f"{epath}.name", errors, "Nama external entity"):
+            continue
+        if name in declared_external_entities:
+            errors.append(ModelValidationError(f"{epath}.name", f"Duplikat external entity '{name}'."))
+            continue
+        _check_java_class(entity.get("java_class"), f"{epath}.java_class", errors)
+        bridges_raw = entity.get("bridges", [])
+        if not isinstance(bridges_raw, list):
+            errors.append(ModelValidationError(f"{epath}.bridges", "Field 'bridges' harus berupa list."))
+            bridges_raw = []
+        bridge_index: Dict[str, Dict[str, Any]] = {}
+        for j, bridge in enumerate(bridges_raw):
+            bpath = f"{epath}.bridges[{j}]"
+            if not isinstance(bridge, dict):
+                errors.append(ModelValidationError(bpath, "Bridge harus berupa objek."))
+                continue
+            bridge_name = bridge.get("name")
+            if not _check_ident(bridge_name, f"{bpath}.name", errors, "Nama bridge"):
+                continue
+            if bridge_name in bridge_index:
+                errors.append(ModelValidationError(f"{bpath}.name", f"Duplikat bridge '{bridge_name}' pada '{name}'."))
+                continue
+            method_name = bridge.get("java_method", bridge_name)
+            _check_ident(method_name, f"{bpath}.java_method", errors, "Nama Java method")
+            _validate_typeref(bridge.get("return_type", "void"), f"{bpath}.return_type", allow_void=True)
+            params = bridge.get("params", [])
+            if not isinstance(params, list):
+                errors.append(ModelValidationError(f"{bpath}.params", "Field 'params' harus berupa list."))
+                params = []
+            seen_params: Set[str] = set()
+            for k, param in enumerate(params):
+                ppath = f"{bpath}.params[{k}]"
+                if not isinstance(param, dict):
+                    errors.append(ModelValidationError(ppath, "Parameter bridge harus berupa objek."))
+                    continue
+                pname = param.get("name")
+                if _check_ident(pname, f"{ppath}.name", errors, "Nama parameter"):
+                    if pname in seen_params:
+                        errors.append(ModelValidationError(f"{ppath}.name", f"Duplikat parameter '{pname}'."))
+                    seen_params.add(pname)
+                _validate_typeref(param.get("type"), f"{ppath}.type")
+            bridge_index[bridge_name] = bridge
+        declared_external_entities[name] = bridge_index
+
+    transforms_raw = data.get("transforms", [])
+    declared_transforms: Set[tuple[str, str]] = set()
+    if not isinstance(transforms_raw, list):
+        errors.append(ModelValidationError("transforms", "Field 'transforms' harus berupa list."))
+        transforms_raw = []
+    for i, transform in enumerate(transforms_raw):
+        tpath = f"transforms[{i}]"
+        if not isinstance(transform, dict):
+            errors.append(ModelValidationError(tpath, "Transform harus berupa objek."))
+            continue
+        class_name = transform.get("class_name")
+        if class_name not in declared_classes:
+            errors.append(ModelValidationError(f"{tpath}.class_name", f"Kelas '{class_name}' tidak ditemukan."))
+        name = transform.get("name")
+        if not _check_ident(name, f"{tpath}.name", errors, "Nama transform"):
+            continue
+        key = (class_name if isinstance(class_name, str) else "", name)
+        if key in declared_transforms:
+            errors.append(ModelValidationError(tpath, f"Duplikat transform '{class_name}::{name}'."))
+        declared_transforms.add(key)
+        _check_java_class(transform.get("java_class"), f"{tpath}.java_class", errors)
+        method_name = transform.get("java_method", name)
+        _check_ident(method_name, f"{tpath}.java_method", errors, "Nama Java method")
+        _validate_typeref(transform.get("return_type", "void"), f"{tpath}.return_type", allow_void=True)
+        params = transform.get("params", [])
+        if not isinstance(params, list):
+            errors.append(ModelValidationError(f"{tpath}.params", "Field 'params' harus berupa list."))
+            params = []
+        seen_params: Set[str] = set()
+        for j, param in enumerate(params):
+            ppath = f"{tpath}.params[{j}]"
+            if not isinstance(param, dict):
+                errors.append(ModelValidationError(ppath, "Parameter transform harus berupa objek."))
+                continue
+            pname = param.get("name")
+            if _check_ident(pname, f"{ppath}.name", errors, "Nama parameter"):
+                if pname in seen_params:
+                    errors.append(ModelValidationError(f"{ppath}.name", f"Duplikat parameter '{pname}'."))
+                seen_params.add(pname)
+            _validate_typeref(param.get("type"), f"{ppath}.type")
+
     # 4. Validasi detail tiap kelas (attributes, operations, state_machine)
     for i, c in enumerate(classes_raw):
         if not isinstance(c, dict):
@@ -274,6 +378,10 @@ def validate_raw_model(data: Any) -> List[ModelValidationError]:
             states_raw = sm.get("states", [])
             events_raw = sm.get("events", [])
             trans_raw = sm.get("transitions", [])
+            if sm.get("scope", "instance") not in ("instance", "class", "assigner"):
+                errors.append(ModelValidationError(f"{smpath}.scope", "Scope state machine harus 'instance', 'class', atau 'assigner'."))
+            elif sm.get("scope", "instance") in ("class", "assigner") and c.get("is_abstract", False):
+                errors.append(ModelValidationError(f"{smpath}.scope", "State machine class/assigner tidak dapat dimiliki class abstrak."))
 
             declared_states: Set[str] = set()
             if not isinstance(states_raw, list) or len(states_raw) == 0:
@@ -292,17 +400,25 @@ def validate_raw_model(data: Any) -> List[ModelValidationError]:
                 errors.append(ModelValidationError(f"{smpath}.initial", f"Initial state '{initial}' tidak ditemukan di daftar states."))
 
             declared_events: Set[str] = set()
+            declared_event_labels: Set[str] = set()
             if not isinstance(events_raw, list):
                 errors.append(ModelValidationError(f"{smpath}.events", "Field 'events' harus berupa list."))
             else:
                 for j, ev in enumerate(events_raw):
                     evpath = f"{smpath}.events[{j}]"
                     ev_name = ev.get("name") if isinstance(ev, dict) else ev
-                    if _check_ident(ev_name, f"{evpath}.name" if isinstance(ev, dict) else evpath, errors, "Nama event"):
+                    if not isinstance(ev_name, str) or not ev_name.strip():
+                        errors.append(ModelValidationError(f"{evpath}.name", "Nama event harus berupa string tidak kosong."))
+                    else:
                         if ev_name in declared_events:
                             errors.append(ModelValidationError(evpath, f"Duplikat event '{ev_name}'."))
                         declared_events.add(ev_name)
                     if isinstance(ev, dict):
+                        label = ev.get("label")
+                        if label is not None and _check_ident(label, f"{evpath}.label", errors, "Event label"):
+                            if label in declared_event_labels:
+                                errors.append(ModelValidationError(f"{evpath}.label", f"Duplikat event label '{label}'."))
+                            declared_event_labels.add(label)
                         for k, p in enumerate(ev.get("params", [])):
                             ppath = f"{evpath}.params[{k}]"
                             if isinstance(p, dict):
@@ -324,7 +440,7 @@ def validate_raw_model(data: Any) -> List[ModelValidationError]:
                         errors.append(ModelValidationError(f"{trpath}.source", f"Source state '{src}' tidak dikenal."))
                     if dst not in declared_states:
                         errors.append(ModelValidationError(f"{trpath}.target", f"Target state '{dst}' tidak dikenal."))
-                    if evn not in declared_events:
+                    if evn not in declared_events and evn not in declared_event_labels:
                         errors.append(ModelValidationError(f"{trpath}.event", f"Event '{evn}' tidak dikenal di state machine ini."))
 
     # 5. Validasi relationships

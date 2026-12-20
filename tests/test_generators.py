@@ -56,16 +56,19 @@ class Generators(unittest.TestCase):
         self.assertEqual(code.count("import java.util.List;"), 1)
         self.assertEqual(code.count("import java.util.ArrayList;"), 1)
 
-    def test_real_and_date_java_types_and_imports(self):
+    def test_real_date_and_timestamp_java_types_and_imports(self):
         res = load_from_text(
             '{"package":"p","classes":[{"name":"A","attributes":'
-            '[{"name":"amount","type":"real"},{"name":"createdOn","type":"date"}]}]}'
+            '[{"name":"amount","type":"real"},{"name":"createdOn","type":"date"},'
+            '{"name":"createdAt","type":"timestamp"}]}]}'
         )
         self.assertTrue(res.ok)
         code = generate_project(res.model).files["Main.java"]
         self.assertIn("import java.time.LocalDate;", code)
+        self.assertIn("import java.time.Instant;", code)
         self.assertIn("private double amount = 0.0;", code)
         self.assertIn("private LocalDate createdOn = null;", code)
+        self.assertIn("private Instant createdAt = null;", code)
 
     def test_generalization(self):
         self.assertIn("abstract class Payment extends XtumlObject", MAIN_CODE)

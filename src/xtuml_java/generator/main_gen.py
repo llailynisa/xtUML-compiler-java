@@ -56,6 +56,8 @@ def generate_main(model: Model, todos: Optional[List[str]] = None) -> str:
         imports.append("import java.util.ArrayList;")
     if any("LocalDate" in line for line in lines):
         imports.append("import java.time.LocalDate;")
+    if any("Instant" in line for line in lines):
+        imports.append("import java.time.Instant;")
     if imports:
         lines[2:2] = imports + [""]
 

@@ -4,7 +4,20 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from xtuml_java.ir.model import INTEGER, STRING, Model, TypeRef, XtClass
+from xtuml_java.ir.model import (
+    INTEGER,
+    STRING,
+    Attribute,
+    Model,
+    Multiplicity,
+    Operation,
+    Parameter,
+    Relationship,
+    RelEnd,
+    TypeRef,
+    XtClass,
+    OAL_KEYWORDS,
+)
 from xtuml_java.loader.json_loader import load_from_file, load_from_text
 from xtuml_java.oal.translator import translate_action
 
@@ -102,6 +115,7 @@ def test_oal_state_action_rcvd_evt_and_string_eq() -> None:
     oal = [
         'if (self.orderNo == "ORD-1" and rcvd_evt.code > 0)',
         "  self.daysSinceDelivery = 1;",
+        "  senderRef = SENDER;",
         'else',
         "  self.daysSinceDelivery = 0;",
         'end if;',
@@ -119,6 +133,7 @@ def test_oal_state_action_rcvd_evt_and_string_eq() -> None:
     code = "\n".join(res.lines)
     assert 'Ops.eq(this.getOrderNo(), "ORD-1")' in code
     assert '((Integer) rcvd_evt.get("code")) > 0' in code
+    assert "XtumlObject senderRef = Runtime.sender();" in code
     assert "this.setDaysSinceDelivery(1);" in code
 
 
@@ -193,6 +208,48 @@ def test_oal_rejects_invalid_date_literal() -> None:
 
     assert len(result.todos) == 1
     assert "tanggal ISO valid" in result.todos[0]
+
+
+def test_oal_timestamp_literal_and_comparison() -> None:
+    loaded = load_from_text(
+        '{"package":"typed","classes":[{"name":"Record","attributes":'
+        '[{"name":"createdAt","type":"timestamp"},{"name":"updatedAt","type":"timestamp"}]}]}'
+    )
+    assert loaded.ok and loaded.model is not None
+    record = loaded.model.get_class("Record")
+    assert record is not None
+
+    result = translate_action(
+        loaded.model,
+        [
+            'self.createdAt = timestamp("2026-12-20T02:35:00Z");',
+            "isRecent = self.createdAt < self.updatedAt;",
+        ],
+        cls=record,
+    )
+
+    assert result.todos == []
+    code = "\n".join(result.lines)
+    assert 'this.setCreatedAt(Instant.parse("2026-12-20T02:35:00Z"));' in code
+    assert "boolean isRecent = (this.getCreatedAt().compareTo(this.getUpdatedAt()) < 0);" in code
+
+
+def test_oal_rejects_timestamp_without_timezone() -> None:
+    loaded = load_from_text(
+        '{"package":"typed","classes":[{"name":"Record","attributes":[{"name":"createdAt","type":"timestamp"}]}]}'
+    )
+    assert loaded.ok and loaded.model is not None
+    record = loaded.model.get_class("Record")
+    assert record is not None
+
+    result = translate_action(
+        loaded.model,
+        ['self.createdAt = timestamp("2026-12-20T02:35:00");'],
+        cls=record,
+    )
+
+    assert len(result.todos) == 1
+    assert "timestamp ISO-8601 dengan zona waktu" in result.todos[0]
 
 
 def test_oal_inline_statements_loop_control_and_invoke() -> None:
@@ -437,17 +494,114 @@ def test_oal_keywords_are_case_insensitive() -> None:
     assert "} else {" in code
 
 
-def test_oal_bridge_syntax_is_reported_as_unsupported() -> None:
-    """Bridge adalah bagian OAL, tetapi belum ada deklarasi external entity di model proyek."""
+def test_official_oal_reserved_word_set_contains_52_keywords() -> None:
+    assert len(OAL_KEYWORDS) == 52
+
+
+def test_assign_attribute_and_expression_keywords_are_case_insensitive() -> None:
     model = _minimal_oal_model()
-    gate = model.get_class("Worker")
-    assert gate is not None
+    worker = model.get_class("Worker")
+    assert worker is not None
+    worker.attributes.append(Attribute("value", INTEGER))
+    worker.operations.append(Operation(name="copy", params=[Parameter("amount", INTEGER)]))
 
-    res = translate_action(model, ["bridge CLOCK::current_date();"], cls=gate)
+    res = translate_action(
+        model,
+        ["ASSIGN SELF.value = PARAM.amount;"],
+        cls=worker,
+        params={"amount": INTEGER},
+    )
 
-    assert len(res.todos) == 1
-    assert "bridge CLOCK::current_date();" in res.todos[0]
-    assert all("// TODO:" in line for line in res.lines)
+    assert res.todos == []
+    assert "this.setValue(amount);" in "\n".join(res.lines)
+
+
+def test_relationship_phrase_is_translated_for_navigation() -> None:
+    model = _minimal_oal_model()
+    model.relationships.append(
+        Relationship(
+            rel_id="R1",
+            kind="binary",
+            ends=[
+                RelEnd("Worker", Multiplicity(0, None), "owns"),
+                RelEnd("Item", Multiplicity(0, None), "is owned by"),
+            ],
+        )
+    )
+    worker = model.get_class("Worker")
+    assert worker is not None
+
+    res = translate_action(
+        model,
+        [
+            "create object instance item of Item;",
+            "relate self to item across R1.'owns';",
+            "select one other related by self->Item[R1.'owns'];",
+            "unrelate self from item across R1.'owns';",
+        ],
+        cls=worker,
+    )
+
+    assert res.todos == []
+    code = "\n".join(res.lines)
+    assert 'Relationships.relate("R1", this, item, "owns");' in code
+    assert 'Relationships.navigate(this, "R1", Item.class, "owns")' in code
+    assert 'Relationships.unrelate("R1", this, item, "owns");' in code
+
+
+def test_bridge_and_transform_calls_use_declared_java_mappings() -> None:
+    model_data = {
+        "package": "oalcalls",
+        "classes": [
+            {
+                "name": "Worker",
+                "operations": [{
+                    "name": "absolute",
+                    "params": [{"name": "value", "type": "integer"}],
+                    "return_type": "integer",
+                    "body": [
+                        "raw = bridge MathOps::abs(param.value);",
+                        "normalized = transform Worker::normalize(raw);",
+                        "return normalized;",
+                    ],
+                }],
+            }
+        ],
+        "external_entities": [{
+            "name": "MathOps",
+            "java_class": "java.lang.Math",
+            "bridges": [{
+                "name": "abs",
+                "params": [{"name": "value", "type": "integer"}],
+                "return_type": "integer",
+            }],
+        }],
+        "transforms": [{
+            "class_name": "Worker",
+            "name": "normalize",
+            "java_class": "java.lang.Math",
+            "java_method": "abs",
+            "params": [{"name": "value", "type": "integer"}],
+            "return_type": "integer",
+        }],
+    }
+    loaded = load_from_text(json.dumps(model_data))
+    assert loaded.ok and loaded.model is not None
+    worker = loaded.model.get_class("Worker")
+    assert worker is not None
+
+    res = translate_action(
+        loaded.model,
+        worker.operations[0].body,
+        cls=worker,
+        params={param.name: param.type for param in worker.operations[0].params},
+        return_type=worker.operations[0].return_type,
+    )
+
+    assert res.todos == []
+    code = "\n".join(res.lines)
+    assert "int raw = java.lang.Math.abs(value);" in code
+    assert "int normalized = java.lang.Math.abs(raw);" in code
 
 
 def test_oal_send_message_uses_interface_contract_and_required_port() -> None:
@@ -512,3 +666,46 @@ def test_oal_send_rejects_unknown_message_and_wrong_argument_type() -> None:
     assert "tidak ditemukan pada interface" in unknown.todos[0]
     assert len(wrong_type.todos) == 1
     assert "Tipe argumen untuk message" in wrong_type.todos[0]
+
+
+def test_oal_class_event_target_must_match_event_owner() -> None:
+    model_data = {
+        "package": "classeventvalidation",
+        "classes": [
+            {
+                "name": "Owner",
+                "key_letters": "OWN",
+                "state_machine": {
+                    "scope": "class",
+                    "initial": "Waiting",
+                    "states": ["Waiting"],
+                    "events": [{"name": "Changed"}],
+                    "transitions": [],
+                },
+            },
+            {
+                "name": "Other",
+                "key_letters": "OTH",
+                "state_machine": {
+                    "scope": "class",
+                    "initial": "Waiting",
+                    "states": ["Waiting"],
+                    "events": [{"name": "Changed"}],
+                    "transitions": [],
+                },
+            },
+        ],
+    }
+    loaded = load_from_text(json.dumps(model_data))
+    assert loaded.ok and loaded.model is not None
+    other = loaded.model.get_class("Other")
+    assert other is not None
+
+    result = translate_action(
+        loaded.model,
+        ["generate OWN:Changed() to OTH class;"],
+        cls=other,
+    )
+
+    assert len(result.todos) == 1
+    assert "sesuai dengan kelas deklarasi event" in result.todos[0]

@@ -10,8 +10,14 @@ public abstract class XtumlObject {
     private boolean deleted = false;
 
     protected XtumlObject() {
+        this(true);
+    }
+
+    protected XtumlObject(boolean register) {
         this.instanceId = ++counter;
-        Store.register(this);
+        if (register) {
+            Store.register(this);
+        }
     }
 
     public long getInstanceId() {

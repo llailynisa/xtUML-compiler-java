@@ -110,6 +110,10 @@
           "type": "date"
         },
         {
+          "name": "createdAt",
+          "type": "timestamp"
+        },
+        {
           "name": "totalCents",
           "type": "integer"
         },
@@ -656,6 +660,7 @@
     "create object instance ord of ORD;",
     "ord.orderNo = \"ORD-001\";",
     "ord.createdOn = date(\"2026-12-19\");",
+    "ord.createdAt = timestamp(\"2026-12-19T10:30:00Z\");",
     "ord.totalCents = 0;",
     "ord.shippingAddress = \"Semarang\";",
     "ord.daysSinceDelivery = 0;",

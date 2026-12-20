@@ -3,15 +3,19 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date as _date
+from datetime import date as _date, datetime as _datetime
 from typing import Dict, List, Optional, Set, Tuple
 
 from ..ir.model import (
     BOOLEAN,
     DATE,
+    ExternalBridge,
     INTEGER,
+    Parameter,
     REAL,
     STRING,
+    TIMESTAMP,
+    TransformOperation,
     VOID,
     Model,
     TypeRef,
@@ -49,7 +53,7 @@ def is_assignable(model: Model, expected: TypeRef, actual: TypeRef) -> bool:
     if expected == actual:
         return True
     if actual.kind == "null":
-        return expected.kind in ("string", "date", "enum", "inst_ref", "inst_ref_set", "event_ref")
+        return expected.kind in ("string", "date", "timestamp", "enum", "inst_ref", "inst_ref_set", "event_ref")
     if expected.kind == "real" and actual.kind == "integer":
         return True
     if expected.kind == "inst_ref" and actual.kind == "inst_ref":
@@ -254,6 +258,27 @@ def _ordered_arguments(raw_args: List[str], parameter_names: List[str]) -> List[
     return [values[index] for index in range(len(parameter_names))]
 
 
+def _translate_declared_call(
+    java_class: str,
+    java_method: str,
+    params: List[Parameter],
+    return_type: TypeRef,
+    args_raw: str,
+    ctx: OalContext,
+) -> Tuple[str, TypeRef]:
+    raw_ordered = _ordered_arguments(
+        _split_args(args_raw),
+        [param.name for param in params],
+    )
+    args_java: List[str] = []
+    for param, raw_value in zip(params, raw_ordered):
+        value_java, value_type = translate_expr(raw_value, ctx)
+        if not is_assignable(ctx.model, param.type, value_type):
+            raise ValueError(f"Tipe argumen untuk '{param.name}' tidak cocok.")
+        args_java.append(value_java)
+    return f"{java_class}.{java_method}({', '.join(args_java)})", return_type
+
+
 def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
     """Menerjemahkan ekspresi OAL menjadi (kode_java, inferensi_TypeRef)."""
     e = _strip_outer_parens(expr)
@@ -298,7 +323,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             raise ValueError(f"Tipe {lt} dan {rt} tidak dapat dibandingkan.")
         if lt.kind == "null" or rt.kind == "null":
             return f"({lj} {op} {rj})", BOOLEAN
-        if lt.kind == "date" or rt.kind == "date":
+        if lt.kind in ("date", "timestamp") or rt.kind in ("date", "timestamp"):
             comparison = f"java.util.Objects.equals({lj}, {rj})"
             return (comparison if op == "==" else f"!{comparison}"), BOOLEAN
         if lt.kind == "string" or rt.kind == "string":
@@ -312,7 +337,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
         l_code, op, r_code = split
         lj, lt = translate_expr(l_code, ctx)
         rj, rt = translate_expr(r_code, ctx)
-        if lt.kind == "date" and rt.kind == "date":
+        if lt.kind in ("date", "timestamp") and lt.kind == rt.kind:
             return f"({lj}.compareTo({rj}) {op} 0)", BOOLEAN
         if not (_is_numeric(lt) and _is_numeric(rt)):
             raise ValueError(f"Operator '{op}' memerlukan operand numerik.")
@@ -368,7 +393,47 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
         ret_t = INTEGER if fn == "cardinality" else BOOLEAN
         return f"{java_fn}({aj})", ret_t
 
-    # 10. Enum literal: EnumName::VALUE -> EnumName.VALUE
+    # 10. Bridge call to a declared external entity
+    m_bridge = re.fullmatch(
+        r"bridge\s+([A-Za-z_][A-Za-z0-9_]*)::([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?",
+        e,
+        re.IGNORECASE,
+    )
+    if m_bridge:
+        entity_name, bridge_name, args_raw = m_bridge.groups()
+        entity = ctx.model.get_external_entity(entity_name)
+        bridge: Optional[ExternalBridge] = next(
+            (item for item in entity.bridges if item.name == bridge_name),
+            None,
+        ) if entity else None
+        if entity is None or bridge is None:
+            raise ValueError(f"Bridge '{entity_name}::{bridge_name}' tidak dideklarasikan.")
+        return _translate_declared_call(
+            entity.java_class, bridge.java_method, bridge.params, bridge.return_type,
+            args_raw or "", ctx,
+        )
+
+    # 11. Transform call to a declared class transform
+    m_transform = re.fullmatch(
+        r"transform\s+([A-Za-z_][A-Za-z0-9_]*)::([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?",
+        e,
+        re.IGNORECASE,
+    )
+    if m_transform:
+        class_ref, transform_name, args_raw = m_transform.groups()
+        transform_class = ctx.model.resolve_class(class_ref)
+        transform: Optional[TransformOperation] = (
+            ctx.model.get_transform(transform_class.name, transform_name)
+            if transform_class else None
+        )
+        if transform is None:
+            raise ValueError(f"Transform '{class_ref}::{transform_name}' tidak dideklarasikan.")
+        return _translate_declared_call(
+            transform.java_class, transform.java_method, transform.params, transform.return_type,
+            args_raw or "", ctx,
+        )
+
+    # 12. Enum literal: EnumName::VALUE -> EnumName.VALUE
     m_enum = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)::([A-Za-z_][A-Za-z0-9_]*)", e)
     if m_enum:
         ename, val = m_enum.groups()
@@ -376,11 +441,11 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             return f"{ename}.{val}", TypeRef("enum", ename)
         raise ValueError(f"Enum '{ename}' tidak ditemukan.")
 
-    # 11. String literal
+    # 13. String literal
     if len(e) >= 2 and e.startswith('"') and e.endswith('"'):
         return e, STRING
 
-    # 12. Date literal
+    # 14. Date literal
     m_date = re.fullmatch(r'date\s*\(\s*"([^"]+)"\s*\)', e, re.IGNORECASE)
     if m_date:
         value = m_date.group(1)
@@ -392,7 +457,26 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             raise ValueError(f"Literal date harus berupa tanggal ISO valid (YYYY-MM-DD): {value!r}.") from ex
         return f'LocalDate.parse("{value}")', DATE
 
-    # 13. Boolean / null / numeric literals
+    # 15. Timestamp literal
+    m_timestamp = re.fullmatch(r'timestamp\s*\(\s*"([^"]+)"\s*\)', e, re.IGNORECASE)
+    if m_timestamp:
+        value = m_timestamp.group(1)
+        try:
+            if not re.fullmatch(
+                r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})",
+                value,
+            ):
+                raise ValueError
+            parsed = _datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.utcoffset() is None:
+                raise ValueError
+        except ValueError as ex:
+            raise ValueError(
+                f"Literal timestamp harus berupa timestamp ISO-8601 dengan zona waktu: {value!r}."
+            ) from ex
+        return f'Instant.parse("{value}")', TIMESTAMP
+
+    # 16. Boolean / null / numeric literals
     if e.lower() in ("true", "false"):
         return f"Ops.bool({e.lower()})", BOOLEAN
     if e.lower() == "null":
@@ -404,7 +488,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
     if re.fullmatch(r"\.\d+", e):
         return "0" + e, REAL
 
-    # 13. Method call pada objek: target.op(p1: val1, ...) atau target.op(val1)
+    # 17. Method call pada objek: target.op(p1: val1, ...) atau target.op(val1)
     m_call = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\((.*)\)", e)
     if m_call:
         target_name, op_name, args_raw = m_call.groups()
@@ -433,18 +517,19 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             ret_t = op_def.return_type if op_def else VOID
             return f"{target_java}.{op_name}({', '.join(args_j)})", ret_t
 
-    # 14. Member access: self.attr, selected.attr, rcvd_evt.param, param.name, var.attr
+    # 18. Member access: self.attr, selected.attr, rcvd_evt.param, param.name, var.attr
     m_member = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)", e)
     if m_member:
         obj_name, member = m_member.groups()
-        if obj_name == "rcvd_evt":
+        special_name = obj_name.lower()
+        if special_name == "rcvd_evt":
             if not ctx.has_rcvd_evt:
                 raise ValueError("rcvd_evt hanya tersedia di dalam state action.")
             ptype = ctx.event_params.get(member, VOID)
             jtype = ctx.model.java_type(ptype, boxed=True) if ptype != VOID else "Object"
             return f"(({jtype}) rcvd_evt.get(\"{member}\"))", ptype
 
-        if obj_name == "param":
+        if special_name == "param":
             if ctx.has_rcvd_evt or not ctx.param_names:
                 raise ValueError("param.<nama> hanya tersedia di dalam operasi yang memiliki parameter.")
             if member not in ctx.param_names:
@@ -460,7 +545,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             raise ValueError(f"Atribut '{member}' tidak ditemukan pada kelas '{target_cls.name}'.")
         return f"{target_java}.{getter_name(member)}()", attr.type
 
-    # 15. Simple identifier: self, selected, sender, atau variabel lokal/parameter
+    # 19. Simple identifier: self, selected, sender, atau variabel lokal/parameter
     if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", e):
         return _resolve_target(e, ctx)
 
@@ -468,15 +553,16 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
 
 
 def _resolve_target(name: str, ctx: OalContext) -> Tuple[str, TypeRef]:
-    if name == "self":
+    special_name = name.lower()
+    if special_name == "self":
         if ctx.cls is None:
             raise ValueError("'self' tidak tersedia di konteks ini.")
         return "this", TypeRef("inst_ref", ctx.cls.name)
-    if name == "selected":
+    if special_name == "selected":
         if ctx.selected_type is None:
             raise ValueError("'selected' hanya tersedia di dalam klausa where.")
         return "selected", ctx.selected_type
-    if name == "sender":
+    if special_name == "sender":
         if not ctx.has_rcvd_evt:
             raise ValueError("'sender' hanya tersedia di dalam state action.")
         return "Runtime.sender()", TypeRef("inst_ref", "XtumlObject")

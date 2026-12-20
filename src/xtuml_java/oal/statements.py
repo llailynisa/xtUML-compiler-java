@@ -1,6 +1,7 @@
 """Penerjemah statement OAL -> blok statement Java."""
 from __future__ import annotations
 
+import json
 import re
 from typing import List, Optional, Tuple
 
@@ -33,26 +34,36 @@ def _parse_chain(chain_str: str, ctx: OalContext) -> Tuple[str, TypeRef, List[Tu
     hops: List[Tuple[str, XtClass, Optional[str]]] = []
 
     for seg in parts[1:]:
-        m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)(?:\[([^\]]+)\])?", seg)
+        m = re.fullmatch(
+            r"([A-Za-z_][A-Za-z0-9_]*)(?:\s*\.\s*'([^']+)')?(?:\[([^\]]+)\])?",
+            seg,
+        )
         if not m:
             raise ValueError(f"Segmen relasi tidak valid: {seg}")
-        head_tok, bracket_tok = m.groups()
+        head_tok, phrase_tok, bracket_tok = m.groups()
 
-        # Dukung 2 gaya xtUML: R3[OrderLine] (relasi di depan) atau LINE[R3] (kelas di depan)
+        # Support standard KEY[R#.'phrase'] and legacy R#[KEY] navigation forms.
         rel = ctx.model.get_relationship(head_tok)
         qualifier: Optional[str] = bracket_tok
+        phrase: Optional[str] = phrase_tok
         if rel is None and bracket_tok:
-            rel_alt = ctx.model.get_relationship(bracket_tok.strip())
+            m_rel_spec = re.fullmatch(
+                r"([A-Za-z_][A-Za-z0-9_]*)(?:\s*\.\s*'([^']+)')?",
+                bracket_tok.strip(),
+            )
+            rel_alt = ctx.model.get_relationship(m_rel_spec.group(1)) if m_rel_spec else None
             if rel_alt is not None:
                 rel = rel_alt
                 qualifier = head_tok
+                phrase = phrase or (m_rel_spec.group(2) if m_rel_spec else None)
 
         if rel is None:
             raise ValueError(f"Relasi '{head_tok}' tidak ditemukan.")
+        if rel is not None and phrase_tok and ctx.model.get_relationship(head_tok) is None:
+            raise ValueError(f"Relationship phrase pada '{seg}' harus mengikuti ID relasi.")
         rel_id = rel.rel_id
 
         cur_cls = ctx.model.class_of_ref(cur_type)
-        phrase: Optional[str] = None
         target_cls: Optional[XtClass] = None
 
         if rel.kind == "generalization":
@@ -67,7 +78,7 @@ def _parse_chain(chain_str: str, ctx: OalContext) -> Tuple[str, TypeRef, List[Tu
                 if by_cls is not None and by_cls.name in ctx.model.relationship_classes(rel):
                     target_cls = by_cls
                 else:
-                    phrase = q
+                    phrase = phrase or q
 
             if target_cls is None:
                 if cur_cls and rel.assoc_class == cur_cls.name:
@@ -90,6 +101,16 @@ def _parse_chain(chain_str: str, ctx: OalContext) -> Tuple[str, TypeRef, List[Tu
         cur_type = TypeRef("inst_ref", target_cls.name)
 
     return root_expr, root_type, hops
+
+
+def _parse_relationship_spec(spec: str) -> Tuple[str, Optional[str]]:
+    match = re.fullmatch(
+        r"([A-Za-z_][A-Za-z0-9_]*)(?:\s*\.\s*'([^']+)')?",
+        spec.strip(),
+    )
+    if not match:
+        raise ValueError(f"Relationship specification tidak valid: {spec}")
+    return match.group(1), match.group(2)
 
 
 def _emit_navigation(
@@ -148,25 +169,24 @@ def _emit_navigation(
 
 
 def _build_event_expr(cls_ref: str, ev_name: str, args_raw: str, ctx: OalContext) -> str:
-    ev_owner = ctx.model.resolve_class(cls_ref)
-    if ev_owner is None or ev_owner.state_machine is None:
-        raise ValueError(f"Event '{cls_ref}:{ev_name}' tidak ditemukan pada state machine.")
-    event_def = ev_owner.state_machine.event(ev_name)
-    if event_def is None:
-        raise ValueError(f"Event '{cls_ref}:{ev_name}' tidak ditemukan pada state machine.")
+    event_ref = ev_name.strip().strip("'\"")
+    event_declaration = ctx.model.find_event(cls_ref, event_ref)
+    if event_declaration is None:
+        raise ValueError(f"Event '{cls_ref}:{ev_name}' tidak ditemukan.")
+    _, event_def = event_declaration
     raw_parts = _ordered_arguments(
         _split_args(args_raw),
         [param.name for param in event_def.params],
     )
     if not event_def.params:
-        return f'new Event("{ev_name}")'
+        return f"new Event({json.dumps(event_def.name)})"
     kv_items: List[str] = []
     for param, raw_value in zip(event_def.params, raw_parts):
         vj, value_type = translate_expr(raw_value, ctx)
         if not is_assignable(ctx.model, param.type, value_type):
             raise ValueError(f"Tipe argumen untuk event '{param.name}' tidak cocok.")
-        kv_items.append(f'"{param.name}", {vj}')
-    return f'Event.of("{ev_name}", {", ".join(kv_items)})'
+        kv_items.append(f"{json.dumps(param.name)}, {vj}")
+    return f"Event.of({json.dumps(event_def.name)}, {', '.join(kv_items)})"
 
 
 def translate_single_statement(stmt: str, ctx: OalContext) -> str:
@@ -177,14 +197,17 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
 
     # 1a. create event instance <ev_var> of <ClassOrKey>:<Event>[(p1: v1, ...)]
     m_create_ev = re.fullmatch(
-        r"create\s+event\s+instance\s+([A-Za-z_][A-Za-z0-9_]*)\s+of\s+([A-Za-z_][A-Za-z0-9_]*):([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?",
+        r"create\s+event\s+instance\s+([A-Za-z_][A-Za-z0-9_]*)\s+of\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*((?:'[^']+'|\"[^\"]+\"|[A-Za-z_][A-Za-z0-9_]*))(?:\s*\((.*)\))?",
         s, re.IGNORECASE,
     )
     if m_create_ev:
         vname, cls_ref, ev_name, args_raw = m_create_ev.groups()
         ev_expr = _build_event_expr(cls_ref, ev_name, args_raw or "", ctx)
         jvar = safe_ident(vname)
-        tref = TypeRef("event_ref", ev_name)
+        event_declaration = ctx.model.find_event(cls_ref, ev_name.strip().strip("'\""))
+        if event_declaration is None:
+            raise ValueError(f"Event '{cls_ref}:{ev_name}' tidak ditemukan.")
+        tref = TypeRef("event_ref", f"{event_declaration[0].name}:{event_declaration[1].name}")
         if vname in ctx.vars:
             return f"{jvar} = {ev_expr};"
         ctx.vars[vname] = tref
@@ -215,35 +238,53 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
 
     # 3. relate <x> to <y> across <R#> [using <assoc>]
     m_rel = re.fullmatch(
-        r"relate\s+([A-Za-z_][A-Za-z0-9_]*)\s+to\s+([A-Za-z_][A-Za-z0-9_]*)\s+across\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+using\s+([A-Za-z_][A-Za-z0-9_]*))?",
+        r"relate\s+([A-Za-z_][A-Za-z0-9_]*)\s+to\s+([A-Za-z_][A-Za-z0-9_]*)\s+across\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*'[^']+')?)(?:\s+using\s+([A-Za-z_][A-Za-z0-9_]*))?",
         s, re.IGNORECASE,
     )
     if m_rel:
-        x_var, y_var, rel_id, assoc_var = m_rel.groups()
+        x_var, y_var, rel_spec, assoc_var = m_rel.groups()
+        rel_id, phrase = _parse_relationship_spec(rel_spec)
         if ctx.model.get_relationship(rel_id) is None:
             raise ValueError(f"Relasi '{rel_id}' tidak ditemukan.")
+        if phrase and phrase not in {
+            end.phrase for end in ctx.model.get_relationship(rel_id).ends
+        }:
+            raise ValueError(f"Relationship phrase '{phrase}' tidak dikenal pada '{rel_id}'.")
         xj, _ = translate_expr(x_var, ctx)
         yj, _ = translate_expr(y_var, ctx)
         if assoc_var:
             aj, _ = translate_expr(assoc_var, ctx)
-            return f'Relationships.relate("{rel_id}", {xj}, {yj}, {aj});'
-        return f'Relationships.relate("{rel_id}", {xj}, {yj});'
+            if phrase:
+                return f"Relationships.relate({json.dumps(rel_id)}, {xj}, {yj}, {json.dumps(phrase)}, {aj});"
+            return f"Relationships.relate({json.dumps(rel_id)}, {xj}, {yj}, {aj});"
+        if phrase:
+            return f"Relationships.relate({json.dumps(rel_id)}, {xj}, {yj}, {json.dumps(phrase)});"
+        return f"Relationships.relate({json.dumps(rel_id)}, {xj}, {yj});"
 
     # 4. unrelate <x> from <y> across <R#> [using <assoc>]
     m_unrel = re.fullmatch(
-        r"unrelate\s+([A-Za-z_][A-Za-z0-9_]*)\s+from\s+([A-Za-z_][A-Za-z0-9_]*)\s+across\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+using\s+([A-Za-z_][A-Za-z0-9_]*))?",
+        r"unrelate\s+([A-Za-z_][A-Za-z0-9_]*)\s+from\s+([A-Za-z_][A-Za-z0-9_]*)\s+across\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*'[^']+')?)(?:\s+using\s+([A-Za-z_][A-Za-z0-9_]*))?",
         s, re.IGNORECASE,
     )
     if m_unrel:
-        x_var, y_var, rel_id, assoc_var = m_unrel.groups()
+        x_var, y_var, rel_spec, assoc_var = m_unrel.groups()
+        rel_id, phrase = _parse_relationship_spec(rel_spec)
         if ctx.model.get_relationship(rel_id) is None:
             raise ValueError(f"Relasi '{rel_id}' tidak ditemukan.")
+        if phrase and phrase not in {
+            end.phrase for end in ctx.model.get_relationship(rel_id).ends
+        }:
+            raise ValueError(f"Relationship phrase '{phrase}' tidak dikenal pada '{rel_id}'.")
         xj, _ = translate_expr(x_var, ctx)
         yj, _ = translate_expr(y_var, ctx)
         if assoc_var:
             aj, _ = translate_expr(assoc_var, ctx)
-            return f'Relationships.unrelate("{rel_id}", {xj}, {yj}, {aj});'
-        return f'Relationships.unrelate("{rel_id}", {xj}, {yj});'
+            if phrase:
+                return f"Relationships.unrelate({json.dumps(rel_id)}, {xj}, {yj}, {json.dumps(phrase)}, {aj});"
+            return f"Relationships.unrelate({json.dumps(rel_id)}, {xj}, {yj}, {aj});"
+        if phrase:
+            return f"Relationships.unrelate({json.dumps(rel_id)}, {xj}, {yj}, {json.dumps(phrase)});"
+        return f"Relationships.unrelate({json.dumps(rel_id)}, {xj}, {yj});"
 
     # 5. select any|many <var> from instances of <CLS> [where (<cond>)]
     m_sel_inst = re.fullmatch(
@@ -286,13 +327,31 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
 
     # 7a. generate <ClassOrKey>:<Event>[(p1: v1, ...)] to <target> [for <delay>]
     m_gen = re.fullmatch(
-        r"generate\s+([A-Za-z_][A-Za-z0-9_]*):([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?\s+to\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+for\s+(.+))?",
+        r"generate\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*((?:'[^']+'|\"[^\"]+\"|[A-Za-z_][A-Za-z0-9_]*))(?:\s*\((.*)\))?\s+to\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(class|creator))?(?:\s+for\s+(.+))?",
         s, re.IGNORECASE,
     )
     if m_gen:
-        cls_ref, ev_name, args_raw, target_var, delay_raw = m_gen.groups()
+        cls_ref, ev_name, args_raw, target_var, target_kind, delay_raw = m_gen.groups()
         ev_expr = _build_event_expr(cls_ref, ev_name, args_raw or "", ctx)
-        target_j, _ = translate_expr(target_var, ctx)
+        if target_kind:
+            target_cls = ctx.model.resolve_class(target_var)
+            if target_cls is None:
+                raise ValueError(f"Kelas tujuan event '{target_var}' tidak ditemukan.")
+            event_declaration = ctx.model.find_event(cls_ref, ev_name.strip().strip("'\""))
+            if event_declaration is None or event_declaration[0].name != target_cls.name:
+                raise ValueError("Tujuan khusus event harus sesuai dengan kelas deklarasi event.")
+            if target_kind.lower() == "class":
+                if target_cls.state_machine is None or target_cls.state_machine.scope not in ("class", "assigner"):
+                    raise ValueError(f"Kelas '{target_cls.name}' tidak memiliki state machine class/assigner.")
+                target_j = f"{target_cls.name}.CLASS_STATE"
+            else:
+                if target_cls.is_abstract:
+                    raise ValueError(f"Creation event tidak dapat membuat kelas abstrak '{target_cls.name}'.")
+                if target_cls.state_machine is None or target_cls.state_machine.scope != "instance":
+                    raise ValueError(f"Creation event memerlukan state machine instance pada '{target_cls.name}'.")
+                target_j = f"new {target_cls.name}()"
+        else:
+            target_j, _ = translate_expr(target_var, ctx)
         if delay_raw:
             delay_j, delay_t = translate_expr(delay_raw, ctx)
             if delay_t.kind not in ("integer", "real"):
@@ -302,15 +361,35 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
 
     # 7b. generate <event_var> to <target> [for <delay>]
     m_gen_var = re.fullmatch(
-        r"generate\s+([A-Za-z_][A-Za-z0-9_]*)\s+to\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+for\s+(.+))?",
+        r"generate\s+([A-Za-z_][A-Za-z0-9_]*)\s+to\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(class|creator))?(?:\s+for\s+(.+))?",
         s, re.IGNORECASE,
     )
     if m_gen_var:
-        ev_var, target_var, delay_raw = m_gen_var.groups()
+        ev_var, target_var, target_kind, delay_raw = m_gen_var.groups()
         ev_j, ev_t = translate_expr(ev_var, ctx)
         if ev_t.kind != "event_ref":
             raise ValueError(f"Variabel '{ev_var}' bukan referensi event (event_ref).")
-        target_j, _ = translate_expr(target_var, ctx)
+        if target_kind:
+            target_cls = ctx.model.resolve_class(target_var)
+            if target_cls is None:
+                raise ValueError(f"Kelas tujuan event '{target_var}' tidak ditemukan.")
+            if not ev_t.target or ":" not in ev_t.target:
+                raise ValueError(f"Event '{ev_var}' tidak memiliki deklarasi kelas.")
+            event_owner, _ = ev_t.target.split(":", 1)
+            if event_owner != target_cls.name:
+                raise ValueError("Tujuan khusus event harus sesuai dengan kelas deklarasi event.")
+            if target_kind.lower() == "class":
+                if target_cls.state_machine is None or target_cls.state_machine.scope not in ("class", "assigner"):
+                    raise ValueError(f"Kelas '{target_cls.name}' tidak memiliki state machine class/assigner.")
+                target_j = f"{target_cls.name}.CLASS_STATE"
+            else:
+                if target_cls.is_abstract:
+                    raise ValueError(f"Creation event tidak dapat membuat kelas abstrak '{target_cls.name}'.")
+                if target_cls.state_machine is None or target_cls.state_machine.scope != "instance":
+                    raise ValueError(f"Creation event memerlukan state machine instance pada '{target_cls.name}'.")
+                target_j = f"new {target_cls.name}()"
+        else:
+            target_j, _ = translate_expr(target_var, ctx)
         if delay_raw:
             delay_j, delay_t = translate_expr(delay_raw, ctx)
             if delay_t.kind not in ("integer", "real"):
@@ -362,7 +441,11 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
         return f"return {rj};"
 
     # 9. Attribute assignment: <obj>.<attr> = <expr>
-    m_attr_assign = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)", s)
+    m_attr_assign = re.fullmatch(
+        r"(?:assign\s+)?([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)",
+        s,
+        re.IGNORECASE,
+    )
     if m_attr_assign:
         obj_name, attr_name, rhs = m_attr_assign.groups()
         target_j, target_type = translate_expr(obj_name, ctx)
@@ -399,6 +482,11 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\(.*\)", call):
             raise ValueError("Sintaks invoke harus berupa pemanggilan object.operation(...).")
         call_j, _ = translate_expr(call, ctx)
+        return f"{call_j};"
+
+    m_external_call = re.fullmatch(r"(?:bridge|transform)\s+.+", s, re.IGNORECASE)
+    if m_external_call:
+        call_j, _ = translate_expr(s, ctx)
         return f"{call_j};"
 
     # 12. Operation invocation statement: <obj>.<op>(...)

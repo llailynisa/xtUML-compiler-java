@@ -12,6 +12,8 @@ from ..ir.model import (
     Attribute,
     EnumType,
     EventDef,
+    ExternalBridge,
+    ExternalEntity,
     InterfaceDef,
     InterfaceMessage,
     Model,
@@ -23,6 +25,7 @@ from ..ir.model import (
     RelEnd,
     State,
     StateMachine,
+    TransformOperation,
     Transition,
     TypeRef,
     XtClass,
@@ -77,6 +80,33 @@ def _build_ir(data: Dict[str, Any]) -> Model:
         )
         for interface in data.get("interfaces", [])
     ]
+    external_entities = [
+        ExternalEntity(
+            name=entity["name"],
+            java_class=entity["java_class"],
+            bridges=[
+                ExternalBridge(
+                    name=bridge["name"],
+                    java_method=bridge.get("java_method", bridge["name"]),
+                    params=_parse_params(bridge.get("params")),
+                    return_type=TypeRef.parse(bridge.get("return_type", "void")),
+                )
+                for bridge in entity.get("bridges", [])
+            ],
+        )
+        for entity in data.get("external_entities", [])
+    ]
+    transforms = [
+        TransformOperation(
+            class_name=transform["class_name"],
+            name=transform["name"],
+            java_class=transform["java_class"],
+            java_method=transform.get("java_method", transform["name"]),
+            params=_parse_params(transform.get("params")),
+            return_type=TypeRef.parse(transform.get("return_type", "void")),
+        )
+        for transform in data.get("transforms", [])
+    ]
 
     classes: List[XtClass] = []
     used_keys: set[str] = set()
@@ -126,14 +156,21 @@ def _build_ir(data: Dict[str, Any]) -> Model:
             events: List[EventDef] = []
             for ev in sm_raw.get("events", []):
                 if isinstance(ev, dict):
-                    events.append(EventDef(name=ev["name"], params=_parse_params(ev.get("params"))))
+                    events.append(EventDef(
+                        name=ev["name"],
+                        params=_parse_params(ev.get("params")),
+                        label=ev.get("label"),
+                    ))
                 else:
                     events.append(EventDef(name=str(ev), params=[]))
 
+            event_names = {
+                ev.label: ev.name for ev in events if ev.label is not None
+            }
             transitions = [
                 Transition(
                     source=tr.get("source") or tr["from"],
-                    event=tr["event"],
+                    event=event_names.get(tr["event"], tr["event"]),
                     target=tr.get("target") or tr["to"],
                 )
                 for tr in sm_raw.get("transitions", [])
@@ -143,6 +180,7 @@ def _build_ir(data: Dict[str, Any]) -> Model:
                 states=states,
                 events=events,
                 transitions=transitions,
+                scope=sm_raw.get("scope", "instance"),
             )
 
         classes.append(
@@ -187,6 +225,8 @@ def _build_ir(data: Dict[str, Any]) -> Model:
         relationships=relationships,
         scenario=_parse_oal_lines(data.get("scenario")),
         interfaces=interfaces,
+        external_entities=external_entities,
+        transforms=transforms,
     )
 
 

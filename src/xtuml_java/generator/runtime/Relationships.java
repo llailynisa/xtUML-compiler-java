@@ -114,11 +114,19 @@ public final class Relationships {
     // ------------------------------------------------------------------ relate / unrelate
 
     public static void relate(String id, XtumlObject x, XtumlObject y) {
-        relate(id, x, y, null);
+        relate(id, x, y, null, null);
     }
 
     /** relate x to y across id [using assoc]. Batas atas dicek seketika. */
     public static void relate(String id, XtumlObject x, XtumlObject y, XtumlObject assoc) {
+        relate(id, x, y, null, assoc);
+    }
+
+    public static void relate(String id, XtumlObject x, XtumlObject y, String phrase) {
+        relate(id, x, y, phrase, null);
+    }
+
+    public static void relate(String id, XtumlObject x, XtumlObject y, String phrase, XtumlObject assoc) {
         Def d = def(id);
         if (d.kind == Kind.GENERALIZATION) {
             throw new IllegalArgumentException(id + " adalah generalisasi; tidak perlu relate");
@@ -128,7 +136,17 @@ public final class Relationships {
         }
         XtumlObject a;
         XtumlObject b;
-        if (d.classA.isInstance(x) && d.classB.isInstance(y)) {
+        if (phrase != null && phrase.equals(d.phraseA)
+                && d.classA.isInstance(x) && d.classB.isInstance(y)) {
+            a = x;
+            b = y;
+        } else if (phrase != null && phrase.equals(d.phraseB)
+                && d.classA.isInstance(y) && d.classB.isInstance(x)) {
+            a = y;
+            b = x;
+        } else if (phrase != null) {
+            throw new IllegalArgumentException("relate " + id + ": phrase atau tipe instance tidak cocok (" + phrase + ")");
+        } else if (d.classA.isInstance(x) && d.classB.isInstance(y)) {
             a = x;
             b = y;
         } else if (d.classA.isInstance(y) && d.classB.isInstance(x)) {
@@ -167,15 +185,28 @@ public final class Relationships {
     }
 
     public static void unrelate(String id, XtumlObject x, XtumlObject y) {
-        unrelate(id, x, y, null);
+        unrelate(id, x, y, null, null);
     }
 
     public static void unrelate(String id, XtumlObject x, XtumlObject y, XtumlObject assoc) {
+        unrelate(id, x, y, null, assoc);
+    }
+
+    public static void unrelate(String id, XtumlObject x, XtumlObject y, String phrase) {
+        unrelate(id, x, y, phrase, null);
+    }
+
+    public static void unrelate(String id, XtumlObject x, XtumlObject y, String phrase, XtumlObject assoc) {
         Def d = def(id);
         List<Link> list = LINKS.get(id);
         for (int i = 0; i < list.size(); i++) {
             Link l = list.get(i);
-            if ((l.a == x && l.b == y) || (l.a == y && l.b == x)) {
+            boolean directionMatches = phrase == null
+                    || (phrase.equals(d.phraseA) && l.a == x && l.b == y)
+                    || (phrase.equals(d.phraseB) && l.a == y && l.b == x);
+            boolean associationMatches = assoc == null || l.assoc == assoc;
+            if (directionMatches && associationMatches
+                    && ((l.a == x && l.b == y) || (l.a == y && l.b == x))) {
                 list.remove(i);
                 return;
             }

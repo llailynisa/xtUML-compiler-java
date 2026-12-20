@@ -34,11 +34,16 @@ def generate_class(model: Model, cls: XtClass, todos: Optional[List[str]] = None
     L.append(" */")
     L.append(generalization_gen.class_declaration(model, cls) + " {")
     L.append("")
+    has_class_state = cls.state_machine is not None and cls.state_machine.scope in ("class", "assigner")
+    if has_class_state:
+        L.append(f"    static final {cls.name} CLASS_STATE = new {cls.name}(false);")
+        L.append("")
     for a in cls.attributes:
         L.append(f"    private {model.java_type(a.type)} {safe_ident(a.name)} = {model.java_default(a.type)};")
     if cls.attributes:
         L.append("")
-    L += [f"    public {cls.name}() {{", "        super();", "    }", "",
+    L += [f"    public {cls.name}() {{", "        this(true);", "    }", "",
+          f"    protected {cls.name}(boolean register) {{", "        super(register);", "    }", "",
           "    @Override", "    public String getKeyLetters() {", f'        return "{cls.key_letters}";', "    }", ""]
     for a in cls.attributes:
         jt, n = model.java_type(a.type), safe_ident(a.name)
@@ -58,6 +63,8 @@ def generate_class(model: Model, cls: XtClass, todos: Optional[List[str]] = None
         imports.append("import java.util.ArrayList;")
     if any("LocalDate" in line for line in L):
         imports.append("import java.time.LocalDate;")
+    if any("Instant" in line for line in L):
+        imports.append("import java.time.Instant;")
     if imports:
         L[2:2] = imports + [""]
     return "\n".join(L) + "\n"
