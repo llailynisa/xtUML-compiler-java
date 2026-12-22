@@ -22,3 +22,5 @@ out/
 Thumbs.db
 .vscode/
 .idea/
+
+.pytest_message_tmp

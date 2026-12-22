@@ -107,7 +107,7 @@ def build_class_diagram(model: Model) -> DrawList:
         if r.kind in ("binary", "associative"):
             edges.append((r.ends[0].class_name, r.ends[1].class_name))
 
-    pos = layered_layout(primary_sizes, edges, h_gap=140, v_gap=190)
+    pos = layered_layout(primary_sizes, edges, h_gap=200, v_gap=250)
     for n, (x, y) in pos.items():
         boxes[n].x, boxes[n].y = x, y
 
@@ -132,24 +132,60 @@ def build_class_diagram(model: Model) -> DrawList:
 
     def defer(x: float, y: float, text: str, **kw) -> None:
         deferred.append((x, y, text, kw))
-
-    # ---- relasi (digambar dahulu agar berada di bawah kotak) ----------------------
+# Ratakan subclass generalisasi agar simetris di tengah bawah superclass
+    for r in model.relationships:
+        if r.kind == "generalization" and r.supertype in boxes:
+            sup = boxes[r.supertype]
+            subs = [boxes[s] for s in r.subtypes if s in boxes]
+            if len(subs) >= 2:
+                gap = 72.0  # jarak antar kotak subclass
+                total_w = sum(b.w for b in subs) + gap * (len(subs) - 1)
+                start_x = sup.center[0] - total_w / 2
+                cur_x = start_x
+                for b in subs:
+                    b.x = cur_x
+                    cur_x += b.w + gap    # ---- relasi (digambar dahulu agar berada di bawah kotak) ----------------------
     for r in model.relationships:
         if r.kind == "generalization":
             sup = boxes.get(r.supertype or "")
             if sup is None:
                 continue
-            for s in r.subtypes:
-                sub = boxes.get(s)
-                if sub is None:
-                    continue
+            subs = [boxes[s] for s in r.subtypes if s in boxes]
+            if not subs:
+                continue
+
+            # Jika hanya 1 subclass, tarik garis biasa ke tengah bawah superclass
+            if len(subs) == 1:
+                sub = subs[0]
                 p_sub = sub.edge_point(sup.center)
                 p_sup = sup.edge_point(sub.center)
                 dl.arrow([p_sub, p_sup], head="hollow")
                 mx, my = (p_sub[0] + p_sup[0]) / 2, (p_sub[1] + p_sup[1]) / 2
                 defer(mx, my, r.rel_id, bold=True)
-            continue
+                continue
 
+            # Jika >= 2 subclass: 1 segitiga putih di tengah bawah superclass + garis bercabang siku-siku
+            sup_x = sup.center[0]
+            sup_y = sup.y + sup.h
+            sub_top_min = min(sub.y for sub in subs)
+            branch_y = (sup_y + sub_top_min) / 2
+
+            # Garis batang vertikal dari cabang ke tengah bawah superclass (dengan 1 segitiga putih)
+            dl.arrow([(sup_x, branch_y), (sup_x, sup_y)], head="hollow")
+
+            # Garis horizontal penghubung semua subclass
+            xs = [sub.center[0] for sub in subs]
+            left_x, right_x = min(xs + [sup_x]), max(xs + [sup_x])
+            dl.add(Line([(left_x, branch_y), (right_x, branch_y)]))
+
+            # Garis vertikal dari setiap subclass naik ke garis horizontal
+            for sub in subs:
+                sx = sub.center[0]
+                dl.add(Line([(sx, sub.y), (sx, branch_y)]))
+
+            # Label R5 cukup sekali di tengah garis batang vertikal utama
+            defer(sup_x, (sup_y + branch_y) / 2, r.rel_id, bold=True)
+            continue
         a, b = boxes[r.ends[0].class_name], boxes[r.ends[1].class_name]
         if a is b:  # relasi refleksif: lengkung persegi di sisi kanan
             x, y = a.x + a.w, a.y + 20
@@ -158,16 +194,21 @@ def build_class_diagram(model: Model) -> DrawList:
             defer(x + 45, y + 22.5, r.rel_id, bold=True)
             continue
 
-        pa, pb = a.edge_point(b.center), b.edge_point(a.center)
-        dl.add(Line([pa, pb]))
-        mid = ((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2)
+# Hitung titik jalur siku-siku (orthogonal)
+        pts = _ortho_path(a, b, offset_idx=0)
+        dl.add(Line(pts))
 
-        for end, p, q, sign in ((r.ends[0], pa, pb, 1), (r.ends[1], pb, pa, -1)):
-            ax, ay = along(p, q, 22)
+        pa, pb = pts[0], pts[-1]
+        # Titik tengah berada di segmen tengah (pts[1] -> pts[2])
+        mid = ((pts[1][0] + pts[2][0]) / 2, (pts[1][1] + pts[2][1]) / 2)
+
+        # Label multiplicity di ujung masing-masing kotak
+        for end, p, q, sign in ((r.ends[0], pts[0], pts[1], 1), (r.ends[1], pts[-1], pts[-2], -1)):
+            ax, ay = along(p, q, 20)
             ox, oy = _side(p, q, str(end.multiplicity), sign)
             defer(ax + ox, ay + oy, str(end.multiplicity), bold=True)
             if end.phrase:
-                bx, by = along(p, q, min(85, max(44, _dist(p, q) * 0.32)))
+                bx, by = along(p, q, min(65, max(36, _dist(p, q) * 0.6)))
                 px, py = _side(p, q, end.phrase, sign)
                 defer(bx + px, by + py, end.phrase, italic=True, color="#555555")
 
@@ -179,7 +220,7 @@ def build_class_diagram(model: Model) -> DrawList:
             dl.add(Ellipse(mid[0] - 3.5, mid[1] - 3.5, 7, 7, "#333333", "#333333"))
 
         defer(mid[0], mid[1], r.rel_id, bold=True)
-
+        
     # ---- kotak kelas -----------------------------------------------------------------
     for b in boxes.values():
         b.draw(dl)
@@ -219,3 +260,32 @@ def _side(p: Point, q: Point, text: str, sign: int) -> Point:
     ux, uy = perp(p, q, 1.0)
     dist = 9 + abs(ux) * text_width(text) / 2 + abs(uy) * LINE_H / 2
     return ux * dist * sign, uy * dist * sign
+
+def _ortho_path(a: _Box, b: _Box, offset_idx: int = 0) -> List[Point]:
+    """Menghasilkan jalur garis siku-siku (orthogonal) antar dua kotak."""
+    acx, acy = a.center
+    bcx, bcy = b.center
+    dx, dy = bcx - acx, bcy - acy
+    shift = offset_idx * 18.0  # supaya beberapa garis yang sejajar tidak menumpuk
+
+    # Jika jarak vertikal lebih dominan (atas <-> bawah)
+    if abs(dy) >= abs(dx):
+        if dy > 0:  # b di bawah a
+            p0 = (acx + shift, a.y + a.h)
+            p3 = (bcx + shift, b.y)
+        else:       # b di atas a
+            p0 = (acx + shift, a.y)
+            p3 = (bcx + shift, b.y + b.h)
+        mid_y = (p0[1] + p3[1]) / 2 + shift
+        return [p0, (p0[0], mid_y), (p3[0], mid_y), p3]
+
+    # Jika jarak horizontal lebih dominan (kiri <-> kanan)
+    else:
+        if dx > 0:  # b di kanan a
+            p0 = (a.x + a.w, acy + shift)
+            p3 = (b.x, bcy + shift)
+        else:       # b di kiri a
+            p0 = (a.x, acy + shift)
+            p3 = (b.x + b.w, bcy + shift)
+        mid_x = (p0[0] + p3[0]) / 2 + shift
+        return [p0, (mid_x, p0[1]), (mid_x, p3[1]), p3]

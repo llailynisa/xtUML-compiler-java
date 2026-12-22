@@ -8,7 +8,7 @@ from tkinter import filedialog, messagebox, ttk
 from typing import Dict, List, Optional, Sequence
 
 from ..generator.emitter import GeneratedProject, generate_project, write_project
-from ..ir.model import Model
+from ..ir.model import Model, TypeRef
 from ..loader.json_loader import load_from_text
 from ..loader.validator import ModelValidationError
 from ..oal.translator import translate_action
@@ -689,7 +689,35 @@ class XtumlApp(tk.Tk):
                 for state in cls.state_machine.states:
                     if not state.action:
                         continue
-                    result = translate_action(model, state.action, cls=cls, kind="state", indent=0)
+                    # State action dapat memakai rcvd_evt.<param>. Kumpulkan
+                    # parameter dari event yang transisinya masuk ke state ini,
+                    # sama seperti yang dilakukan generator state machine.
+                    incoming_events = {
+                        transition.event
+                        for transition in cls.state_machine.transitions
+                        if transition.target == state.name
+                    }
+                    event_params: Dict[str, TypeRef] = {}
+                    for event_name in incoming_events:
+                        event = next(
+                            (
+                                item
+                                for item in cls.state_machine.events
+                                if item.name == event_name or item.label == event_name
+                            ),
+                            None,
+                        )
+                        if event:
+                            for param in event.params:
+                                event_params[param.name] = param.type
+                    result = translate_action(
+                        model,
+                        state.action,
+                        cls=cls,
+                        params=event_params,
+                        kind="state",
+                        indent=0,
+                    )
                     snippets[f"{cls.name}.{state.name} (aksi state)"] = "\n".join(result.lines)
         if model.scenario:
             result = translate_action(model, model.scenario, kind="scenario", indent=0)

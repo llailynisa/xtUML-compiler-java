@@ -137,6 +137,63 @@ def test_oal_state_action_rcvd_evt_and_string_eq() -> None:
     assert "this.setDaysSinceDelivery(1);" in code
 
 
+def test_oal_create_event_instance_with_target_then_generate_event() -> None:
+    loaded = load_from_text(
+        '{"package":"eventtarget","classes":['
+        '{"name":"Door","key_letters":"DOOR","attributes":[],"operations":[],'
+        '"state_machine":{"initial":"Idle","states":[{"name":"Idle","action":[]}],'
+        '"events":[{"name":"Unlock","params":[]}],"transitions":[]}},'
+        '{"name":"Controller","key_letters":"CTRL","attributes":[],"operations":[]}'
+        ']}'
+    )
+    assert loaded.ok and loaded.model is not None
+    controller = loaded.model.get_class("Controller")
+    assert controller is not None
+
+    result = translate_action(
+        loaded.model,
+        [
+            "create object instance door of DOOR;",
+            "create event instance evt of Door:Unlock() to door;",
+            "generate evt;",
+        ],
+        cls=controller,
+        kind="scenario",
+        indent=0,
+    )
+
+    assert result.todos == []
+    assert "Event evt = new Event(\"Unlock\");" in result.lines
+    assert "Runtime.generate(door, evt);" in result.lines
+
+
+def test_oal_generate_event_to_sender_in_state_action() -> None:
+    loaded = load_from_text(
+        '{"package":"sendertarget","classes":['
+        '{"name":"Door","key_letters":"DOOR","attributes":[],"operations":[],'
+        '"state_machine":{"initial":"Idle","states":[{"name":"Idle","action":[]}],'
+        '"events":[{"name":"Unlock","params":[]}],"transitions":[]}},'
+        '{"name":"Source","key_letters":"SRC","attributes":[],"operations":[],'
+        '"state_machine":{"initial":"Idle","states":[{"name":"Idle","action":[]}],'
+        '"events":[],"transitions":[]}}'
+        ']}'
+    )
+    assert loaded.ok and loaded.model is not None
+    source = loaded.model.get_class("Source")
+    assert source is not None
+
+    result = translate_action(
+        loaded.model,
+        ["generate Door:Unlock() to sender;"],
+        cls=source,
+        kind="state",
+        indent=0,
+    )
+
+    assert result.todos == []
+    assert result.lines == ['Runtime.generate(Runtime.sender(), new Event("Unlock"));']
+
+
 def test_oal_while_loop_and_unary_numeric_signs() -> None:
     model = _load_ecommers_model()
     lot_cls = model.get_class("Order")

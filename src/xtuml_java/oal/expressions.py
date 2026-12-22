@@ -35,6 +35,9 @@ class OalContext:
     selected_type: Optional[TypeRef] = None
     has_rcvd_evt: bool = False
     event_params: Dict[str, TypeRef] = field(default_factory=dict)
+    # Target yang melekat pada event instance OAL yang dibuat dengan
+    # ``create event instance ... to <target>``.
+    event_targets: Dict[str, str] = field(default_factory=dict)
 
     def copy(self) -> "OalContext":
         return OalContext(
@@ -46,6 +49,7 @@ class OalContext:
             selected_type=self.selected_type,
             has_rcvd_evt=self.has_rcvd_evt,
             event_params=dict(self.event_params),
+            event_targets=dict(self.event_targets),
         )
 
 

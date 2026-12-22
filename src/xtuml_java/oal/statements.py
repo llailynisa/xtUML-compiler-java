@@ -197,11 +197,11 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
 
     # 1a. create event instance <ev_var> of <ClassOrKey>:<Event>[(p1: v1, ...)]
     m_create_ev = re.fullmatch(
-        r"create\s+event\s+instance\s+([A-Za-z_][A-Za-z0-9_]*)\s+of\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*((?:'[^']+'|\"[^\"]+\"|[A-Za-z_][A-Za-z0-9_]*))(?:\s*\((.*)\))?",
+        r"create\s+event\s+instance\s+([A-Za-z_][A-Za-z0-9_]*)\s+of\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*((?:'[^']+'|\"[^\"]+\"|[A-Za-z_][A-Za-z0-9_]*))(?:\s*\((.*)\))?(?:\s+to\s+([A-Za-z_][A-Za-z0-9_]*))?",
         s, re.IGNORECASE,
     )
     if m_create_ev:
-        vname, cls_ref, ev_name, args_raw = m_create_ev.groups()
+        vname, cls_ref, ev_name, args_raw, target_var = m_create_ev.groups()
         ev_expr = _build_event_expr(cls_ref, ev_name, args_raw or "", ctx)
         jvar = safe_ident(vname)
         event_declaration = ctx.model.find_event(cls_ref, ev_name.strip().strip("'\""))
@@ -209,8 +209,14 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
             raise ValueError(f"Event '{cls_ref}:{ev_name}' tidak ditemukan.")
         tref = TypeRef("event_ref", f"{event_declaration[0].name}:{event_declaration[1].name}")
         if vname in ctx.vars:
+            if target_var:
+                translate_expr(target_var, ctx)
+                ctx.event_targets[vname] = target_var
             return f"{jvar} = {ev_expr};"
         ctx.vars[vname] = tref
+        if target_var:
+            translate_expr(target_var, ctx)
+            ctx.event_targets[vname] = target_var
         return f"Event {jvar} = {ev_expr};"
 
     # 1b. create object instance <var> of <KEY_LETTERS_OR_CLASS>
@@ -327,7 +333,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
 
     # 7a. generate <ClassOrKey>:<Event>[(p1: v1, ...)] to <target> [for <delay>]
     m_gen = re.fullmatch(
-        r"generate\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*((?:'[^']+'|\"[^\"]+\"|[A-Za-z_][A-Za-z0-9_]*))(?:\s*\((.*)\))?\s+to\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(class|creator))?(?:\s+for\s+(.+))?",
+        r"generate\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*((?:'[^']+'|\"[^\"]+\"|[A-Za-z_][A-Za-z0-9_]*))(?:\s*\((.*)\))?\s+to\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(class|assigner|creator))?(?:\s+for\s+(.+))?",
         s, re.IGNORECASE,
     )
     if m_gen:
@@ -340,7 +346,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
             event_declaration = ctx.model.find_event(cls_ref, ev_name.strip().strip("'\""))
             if event_declaration is None or event_declaration[0].name != target_cls.name:
                 raise ValueError("Tujuan khusus event harus sesuai dengan kelas deklarasi event.")
-            if target_kind.lower() == "class":
+            if target_kind.lower() in ("class", "assigner"):
                 if target_cls.state_machine is None or target_cls.state_machine.scope not in ("class", "assigner"):
                     raise ValueError(f"Kelas '{target_cls.name}' tidak memiliki state machine class/assigner.")
                 target_j = f"{target_cls.name}.CLASS_STATE"
@@ -360,8 +366,29 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
         return f"Runtime.generate({target_j}, {ev_expr});"
 
     # 7b. generate <event_var> to <target> [for <delay>]
+    m_gen_var_without_target = re.fullmatch(
+        r"generate\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+for\s+(.+))?",
+        s, re.IGNORECASE,
+    )
+    if m_gen_var_without_target:
+        ev_var, delay_raw = m_gen_var_without_target.groups()
+        ev_j, ev_t = translate_expr(ev_var, ctx)
+        if ev_t.kind != "event_ref":
+            raise ValueError(f"Variabel '{ev_var}' bukan referensi event (event_ref).")
+        target_var = ctx.event_targets.get(ev_var)
+        if target_var is None:
+            raise ValueError(f"Event '{ev_var}' tidak memiliki target generate.")
+        target_j, _ = translate_expr(target_var, ctx)
+        if delay_raw:
+            delay_j, delay_t = translate_expr(delay_raw, ctx)
+            if delay_t.kind not in ("integer", "real"):
+                raise ValueError("Durasi 'for' pada generate harus bertipe numerik.")
+            return f"Runtime.generateDelayed({target_j}, {ev_j}, {delay_j});"
+        return f"Runtime.generate({target_j}, {ev_j});"
+
+    # 7c. generate <event_var> to <target> [for <delay>]
     m_gen_var = re.fullmatch(
-        r"generate\s+([A-Za-z_][A-Za-z0-9_]*)\s+to\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(class|creator))?(?:\s+for\s+(.+))?",
+        r"generate\s+([A-Za-z_][A-Za-z0-9_]*)\s+to\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(class|assigner|creator))?(?:\s+for\s+(.+))?",
         s, re.IGNORECASE,
     )
     if m_gen_var:
@@ -378,7 +405,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
             event_owner, _ = ev_t.target.split(":", 1)
             if event_owner != target_cls.name:
                 raise ValueError("Tujuan khusus event harus sesuai dengan kelas deklarasi event.")
-            if target_kind.lower() == "class":
+            if target_kind.lower() in ("class", "assigner"):
                 if target_cls.state_machine is None or target_cls.state_machine.scope not in ("class", "assigner"):
                     raise ValueError(f"Kelas '{target_cls.name}' tidak memiliki state machine class/assigner.")
                 target_j = f"{target_cls.name}.CLASS_STATE"
@@ -397,7 +424,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
             return f"Runtime.generateDelayed({target_j}, {ev_j}, {delay_j});"
         return f"Runtime.generate({target_j}, {ev_j});"
 
-    # 7c. send <Interface>::<Message>(parameter: value, ...)
+    # 7d. send <Interface>::<Message>(parameter: value, ...)
     m_send = re.fullmatch(
         r"send\s+([A-Za-z_][A-Za-z0-9_]*)::([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?",
         s,
