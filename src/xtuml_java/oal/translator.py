@@ -78,7 +78,7 @@ def translate_action(
     out_lines: List[str] = []
     todos: List[str] = []
     cur_indent = indent
-    block_stack: List[str] = []  # "if" | "for" | "while"
+    block_stack: List[str] = []
 
     def emit(line: str, level: Optional[int] = None) -> None:
         lvl = cur_indent if level is None else level
@@ -92,7 +92,7 @@ def translate_action(
 
         clean = stripped[:-1].strip() if stripped.endswith(";") else stripped
 
-        # --- Kontrol alur: IF ---
+
         m_if = re.fullmatch(r"if\s*(.+)", clean, re.IGNORECASE)
         if m_if and not clean.startswith("if_"):
             try:
@@ -110,7 +110,7 @@ def translate_action(
                 cur_indent += 1
             continue
 
-        # --- Kontrol alur: ELIF ---
+
         m_elif = re.fullmatch(r"elif\s*(.+)", clean, re.IGNORECASE)
         if m_elif:
             if block_stack and block_stack[-1] == "if":
@@ -129,7 +129,7 @@ def translate_action(
                 emit(f"// TODO: {stripped}")
             continue
 
-        # --- Kontrol alur: ELSE ---
+
         if clean.lower() == "else":
             if block_stack and block_stack[-1] == "if":
                 cur_indent -= 1
@@ -140,7 +140,7 @@ def translate_action(
                 emit(f"// TODO: {stripped}")
             continue
 
-        # --- Kontrol alur: END IF ---
+
         if clean.lower() == "end if":
             if block_stack and block_stack[-1] == "if":
                 block_stack.pop()
@@ -151,7 +151,7 @@ def translate_action(
                 emit(f"// TODO: {stripped}")
             continue
 
-        # --- Kontrol alur: FOR EACH <item> IN <collection> ---
+
         m_for = re.fullmatch(r"for\s+each\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([A-Za-z_][A-Za-z0-9_]*)", clean, re.IGNORECASE)
         if m_for:
             item_var, col_var = m_for.groups()
@@ -174,7 +174,7 @@ def translate_action(
                 cur_indent += 1
             continue
 
-        # --- Kontrol alur: END FOR ---
+
         if clean.lower() == "end for":
             if block_stack and block_stack[-1] == "for":
                 block_stack.pop()
@@ -185,7 +185,7 @@ def translate_action(
                 emit(f"// TODO: {stripped}")
             continue
 
-        # --- Kontrol alur: WHILE ---
+
         m_while = re.fullmatch(r"while\s*(.+)", clean, re.IGNORECASE)
         if m_while:
             try:
@@ -201,7 +201,7 @@ def translate_action(
             cur_indent += 1
             continue
 
-        # --- Kontrol alur: END WHILE ---
+
         if clean.lower() == "end while":
             if block_stack and block_stack[-1] == "while":
                 block_stack.pop()
@@ -220,7 +220,7 @@ def translate_action(
                 emit(f"// TODO: {stripped}")
             continue
 
-        # --- Statement tunggal ---
+
         try:
             java_stmt = translate_single_statement(stripped, ctx)
             emit(java_stmt)
@@ -228,7 +228,7 @@ def translate_action(
             todos.append(f"{stripped} ({ex})")
             emit(f"// TODO: {stripped}")
 
-    # Tutup blok yang lupa diakhiri agar file tetap valid di javac
+
     while block_stack:
         block_stack.pop()
         cur_indent -= 1

@@ -9,7 +9,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
-CHAR_W = 7.2   # lebar karakter font monospace 12px
+CHAR_W = 7.2
 LINE_H = 16
 FONT_PX = 12
 
@@ -61,7 +61,7 @@ class Text:
     x: float
     y: float
     text: str
-    anchor: str = "nw"      # nw | n | center
+    anchor: str = "nw"
     bold: bool = False
     italic: bool = False
     color: str = "#111111"
@@ -80,7 +80,7 @@ class DrawList:
         self.items.append(item)
         return item
 
-    # ---- helper komposit -------------------------------------------------
+
     def arrow(self, points: Sequence[Point], head: Optional[str] = "open", tail: Optional[str] = None,
               color: str = "#333333", dash: bool = False) -> None:
         pts = list(points)
@@ -96,7 +96,7 @@ class DrawList:
             self.add(Rect(x - w / 2, y - LINE_H / 2, w, LINE_H, "#FFFFFF", "#FFFFFF"))
         self.add(Text(x, y, text, "center", **kw))
 
-    # ---- bounds ------------------------------------------------------------
+
     def _extent(self) -> Tuple[float, float, float, float]:
         xs: List[float] = []
         ys: List[float] = []
@@ -147,9 +147,9 @@ def _head(frm: Point, to: Point, kind: str, color: str) -> Polygon:
     return Polygon([to, p1, p2], fill, color)
 
 
-# ---------------------------------------------------------------------------
-# Geometri
-# ---------------------------------------------------------------------------
+
+
+
 
 def clip_to_rect(cx: float, cy: float, w: float, h: float, tx: float, ty: float) -> Point:
     """Titik tempat garis dari pusat (cx,cy) ke (tx,ty) keluar dari persegi panjang w x h."""
@@ -173,9 +173,9 @@ def perp(p: Point, q: Point, dist: float) -> Point:
     return -(q[1] - p[1]) * dist / d, (q[0] - p[0]) * dist / d
 
 
-# ---------------------------------------------------------------------------
-# Layout berlapis (layered) untuk class diagram
-# ---------------------------------------------------------------------------
+
+
+
 
 def layered_layout(sizes: Dict[str, Tuple[float, float]], edges: List[Tuple[str, str]],
                    h_gap: float = 70, v_gap: float = 100) -> Dict[str, Point]:
@@ -195,7 +195,7 @@ def layered_layout(sizes: Dict[str, Tuple[float, float]], edges: List[Tuple[str,
             stack.extend(out[n])
         return False
 
-    for a, b in edges:  # buang edge yang membentuk siklus
+    for a, b in edges:
         if a != b and a in out and b in out and b not in out[a] and not reachable(b, a):
             out[a].append(b)
 
@@ -222,7 +222,7 @@ def layered_layout(sizes: Dict[str, Tuple[float, float]], edges: List[Tuple[str,
     def order_index() -> Dict[str, float]:
         return {n: i for r in rows.values() for i, n in enumerate(r)}
 
-    for _ in range(4):  # barycenter sweep
+    for _ in range(4):
         idx = order_index()
         for lv in sorted(rows):
             def key(n: str) -> float:

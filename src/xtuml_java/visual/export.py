@@ -42,7 +42,7 @@ def _font(bold: bool, italic: bool, size: int):
     if font is None:
         try:
             font = ImageFont.load_default(size)
-        except TypeError:  # Pillow lama
+        except TypeError:
             font = ImageFont.load_default()
     _cache[key] = font
     return font

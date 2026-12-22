@@ -26,10 +26,10 @@ def test_ecommers_schema_compiles_and_runs_end_to_end(tmp_path: Path) -> None:
     assert exit_code == 0
 
     pkg_dir = out_dir / "shop"
-    # Hanya satu file sumber .java yang dihasilkan
+
     assert [p.name for p in pkg_dir.glob("*.java")] == ["Main.java"]
 
-    # Namun semua kelas tetap dikompilasi menjadi file .class masing-masing oleh javac
+
     expected_classes = [
         "PaymentMethod",
         "ProductCategory",

@@ -1,0 +1,580 @@
+{
+  "package": "library",
+  "enums": [
+    {
+      "name": "MemberType",
+      "values": [
+        "STUDENT",
+        "PUBLIC"
+      ]
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "Notifier",
+      "messages": [
+        {
+          "name": "returned",
+          "params": [
+            {
+              "name": "code",
+              "type": "integer"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "external_entities": [
+    {
+      "name": "MathOps",
+      "java_class": "java.lang.Math",
+      "bridges": [
+        {
+          "name": "abs",
+          "params": [
+            {
+              "name": "value",
+              "type": "integer"
+            }
+          ],
+          "return_type": "integer"
+        }
+      ]
+    }
+  ],
+  "transforms": [
+    {
+      "class_name": "Member",
+      "name": "absValue",
+      "java_class": "java.lang.Math",
+      "java_method": "abs",
+      "params": [
+        {
+          "name": "value",
+          "type": "integer"
+        }
+      ],
+      "return_type": "integer"
+    }
+  ],
+  "classes": [
+    {
+      "name": "Member",
+      "key_letters": "MBR",
+      "is_abstract": false,
+      "attributes": [
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "points",
+          "type": "integer"
+        },
+        {
+          "name": "category",
+          "type": "enum:MemberType"
+        }
+      ],
+      "operations": []
+    },
+    {
+      "name": "MemberCard",
+      "key_letters": "MCARD",
+      "is_abstract": false,
+      "attributes": [
+        {
+          "name": "code",
+          "type": "string"
+        }
+      ],
+      "operations": []
+    },
+    {
+      "name": "Book",
+      "key_letters": "BOOK",
+      "is_abstract": false,
+      "attributes": [
+        {
+          "name": "title",
+          "type": "string"
+        },
+        {
+          "name": "stock",
+          "type": "integer"
+        }
+      ],
+      "operations": []
+    },
+    {
+      "name": "Loan",
+      "key_letters": "LOAN",
+      "is_abstract": false,
+      "attributes": [
+        {
+          "name": "days",
+          "type": "integer"
+        },
+        {
+          "name": "bookCount",
+          "type": "integer"
+        }
+      ],
+      "operations": [
+        {
+          "name": "countBooks",
+          "params": [],
+          "return_type": "integer",
+          "is_abstract": false,
+          "body": [
+            "total = 0;",
+            "select many lines related by self->LINE[R3];",
+            "for each line in lines",
+            "  total = total + line.quantity;",
+            "end for;",
+            "return total;"
+          ]
+        }
+      ],
+      "ports": [
+        {
+          "name": "notifierPort",
+          "interface": "Notifier",
+          "direction": "required"
+        }
+      ],
+      "state_machine": {
+        "initial": "New",
+        "states": [
+          {
+            "name": "New",
+            "action": []
+          },
+          {
+            "name": "Borrowed",
+            "action": [
+              "self.days = rcvd_evt.days;"
+            ]
+          },
+          {
+            "name": "Returned",
+            "action": [
+              "send Notifier::returned(code: 1);"
+            ]
+          }
+        ],
+        "events": [
+          {
+            "name": "Borrow",
+            "params": [
+              {
+                "name": "days",
+                "type": "integer"
+              }
+            ]
+          },
+          {
+            "name": "Return",
+            "params": []
+          }
+        ],
+        "transitions": [
+          {
+            "source": "New",
+            "event": "Borrow",
+            "target": "Borrowed"
+          },
+          {
+            "source": "Borrowed",
+            "event": "Return",
+            "target": "Returned"
+          }
+        ]
+      }
+    },
+    {
+      "name": "LoanLine",
+      "key_letters": "LINE",
+      "is_abstract": false,
+      "attributes": [
+        {
+          "name": "quantity",
+          "type": "integer"
+        }
+      ],
+      "operations": []
+    },
+    {
+      "name": "Staff",
+      "key_letters": "STF",
+      "is_abstract": true,
+      "attributes": [
+        {
+          "name": "name",
+          "type": "string"
+        }
+      ],
+      "operations": []
+    },
+    {
+      "name": "Librarian",
+      "key_letters": "LIBR",
+      "is_abstract": false,
+      "attributes": [
+        {
+          "name": "shift",
+          "type": "string"
+        }
+      ],
+      "operations": []
+    },
+    {
+      "name": "Volunteer",
+      "key_letters": "VOL",
+      "is_abstract": false,
+      "attributes": [
+        {
+          "name": "hours",
+          "type": "integer"
+        }
+      ],
+      "operations": []
+    },
+    {
+      "name": "Report",
+      "key_letters": "REP",
+      "is_abstract": false,
+      "attributes": [
+        {
+          "name": "total",
+          "type": "integer"
+        }
+      ],
+      "operations": [
+        {
+          "name": "getTotal",
+          "params": [],
+          "return_type": "integer",
+          "is_abstract": false,
+          "body": [
+            "return self.total;"
+          ]
+        }
+      ],
+      "state_machine": {
+        "scope": "class",
+        "initial": "Idle",
+        "states": [
+          {
+            "name": "Idle",
+            "action": []
+          },
+          {
+            "name": "Running",
+            "action": [
+              "self.total = rcvd_evt.points;"
+            ]
+          }
+        ],
+        "events": [
+          {
+            "name": "Run",
+            "params": [
+              {
+                "name": "points",
+                "type": "integer"
+              }
+            ]
+          }
+        ],
+        "transitions": [
+          {
+            "source": "Idle",
+            "event": "Run",
+            "target": "Running"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Counter",
+      "key_letters": "CNTR",
+      "is_abstract": false,
+      "attributes": [
+        {
+          "name": "deskNumber",
+          "type": "integer"
+        }
+      ],
+      "operations": [
+        {
+          "name": "isOpen",
+          "params": [],
+          "return_type": "boolean",
+          "is_abstract": false,
+          "body": [
+            "return (self.deskNumber > 0);"
+          ]
+        }
+      ],
+      "state_machine": {
+        "scope": "assigner",
+        "initial": "Idle",
+        "states": [
+          {
+            "name": "Idle",
+            "action": []
+          },
+          {
+            "name": "Busy",
+            "action": []
+          }
+        ],
+        "events": [
+          {
+            "name": "Assign",
+            "params": []
+          }
+        ],
+        "transitions": [
+          {
+            "source": "Idle",
+            "event": "Assign",
+            "target": "Busy"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Reservation",
+      "key_letters": "RSV",
+      "is_abstract": false,
+      "attributes": [
+        {
+          "name": "status",
+          "type": "string"
+        }
+      ],
+      "operations": [],
+      "state_machine": {
+        "initial": "Idle",
+        "states": [
+          {
+            "name": "Idle",
+            "action": []
+          },
+          {
+            "name": "Opened",
+            "action": []
+          }
+        ],
+        "events": [
+          {
+            "name": "Open",
+            "params": []
+          }
+        ],
+        "transitions": [
+          {
+            "source": "Idle",
+            "event": "Open",
+            "target": "Opened"
+          }
+        ]
+      }
+    }
+  ],
+  "relationships": [
+    {
+      "rel_id": "R1",
+      "kind": "binary",
+      "ends": [
+        {
+          "class_name": "Member",
+          "multiplicity": "1",
+          "phrase": "borrows"
+        },
+        {
+          "class_name": "Loan",
+          "multiplicity": "0..*",
+          "phrase": "is borrowed by"
+        }
+      ]
+    },
+    {
+      "rel_id": "R2",
+      "kind": "generalization",
+      "supertype": "Staff",
+      "subtypes": [
+        "Librarian",
+        "Volunteer"
+      ]
+    },
+    {
+      "rel_id": "R3",
+      "kind": "associative",
+      "assoc_class": "LoanLine",
+      "ends": [
+        {
+          "class_name": "Loan",
+          "multiplicity": "0..*",
+          "phrase": "includes"
+        },
+        {
+          "class_name": "Book",
+          "multiplicity": "0..*",
+          "phrase": "is included in"
+        }
+      ]
+    },
+    {
+      "rel_id": "R4",
+      "kind": "binary",
+      "ends": [
+        {
+          "class_name": "Member",
+          "multiplicity": "1",
+          "phrase": "holds"
+        },
+        {
+          "class_name": "MemberCard",
+          "multiplicity": "0..1",
+          "phrase": "is held by"
+        }
+      ]
+    },
+    {
+      "rel_id": "R5",
+      "kind": "binary",
+      "ends": [
+        {
+          "class_name": "Staff",
+          "multiplicity": "1",
+          "phrase": "handles"
+        },
+        {
+          "class_name": "Loan",
+          "multiplicity": "0..*",
+          "phrase": "is handled by"
+        }
+      ]
+    },
+    {
+      "rel_id": "R6",
+      "kind": "binary",
+      "ends": [
+        {
+          "class_name": "Member",
+          "multiplicity": "1",
+          "phrase": "places"
+        },
+        {
+          "class_name": "Reservation",
+          "multiplicity": "0..*",
+          "phrase": "is placed by"
+        }
+      ]
+    },
+    {
+      "rel_id": "R7",
+      "kind": "binary",
+      "ends": [
+        {
+          "class_name": "Book",
+          "multiplicity": "1",
+          "phrase": "is reserved in"
+        },
+        {
+          "class_name": "Reservation",
+          "multiplicity": "0..*",
+          "phrase": "reserves"
+        }
+      ]
+    },
+    {
+      "rel_id": "R8",
+      "kind": "binary",
+      "ends": [
+        {
+          "class_name": "Librarian",
+          "multiplicity": "1",
+          "phrase": "generates"
+        },
+        {
+          "class_name": "Report",
+          "multiplicity": "0..*",
+          "phrase": "is generated by"
+        }
+      ]
+    },
+    {
+      "rel_id": "R9",
+      "kind": "binary",
+      "ends": [
+        {
+          "class_name": "Staff",
+          "multiplicity": "1",
+          "phrase": "operates"
+        },
+        {
+          "class_name": "Counter",
+          "multiplicity": "0..*",
+          "phrase": "is operated by"
+        }
+      ]
+    }
+  ],
+  "scenario": [
+    "create object instance mem of MBR;",
+    "mem.name = \"Sari\";",
+    "mem.points = 10;",
+    "mem.category = MemberType::STUDENT;",
+    "create object instance card of MCARD;",
+    "card.code = \"C-001\";",
+    "relate mem to card across R4;",
+    "create object instance book of BOOK;",
+    "book.title = \"Basis Data\";",
+    "book.stock = 5;",
+    "create object instance staff of LIBR;",
+    "staff.name = \"Dewi\";",
+    "staff.shift = \"Pagi\";",
+    "create object instance loan of LOAN;",
+    "relate mem to loan across R1;",
+    "relate staff to loan across R5;",
+    "create object instance line of LINE;",
+    "line.quantity = 2;",
+    "relate loan to book across R3 using line;",
+    "loan.bookCount = loan.countBooks();",
+    "select many books from instances of BOOK;",
+    "assign n = cardinality books;",
+    "select any found from instances of BOOK where ((selected.stock > 0 and not (selected.stock > 100)) or selected.title == \"Basis Data\");",
+    "if (empty found)",
+    "  n = 0;",
+    "elif (n > 1)",
+    "  n = 1;",
+    "else",
+    "  n = 2;",
+    "end if;",
+    "i = 0;",
+    "while (i < 5)",
+    "  i = i + 1;",
+    "  if (i == 2)",
+    "    continue;",
+    "  end if;",
+    "  if (i == 4)",
+    "    break;",
+    "  end if;",
+    "end while;",
+    "bridge MathOps::abs(value: -5);",
+    "transform Member::absValue(value: -7);",
+    "create event instance evt of Loan:Borrow(days: 7) to loan;",
+    "generate evt;",
+    "generate Loan:Return() to loan;",
+    "generate Report:Run(points: 5) to REP class;",
+    "generate Counter:Assign() to CNTR assigner;",
+    "generate Reservation:Open() to RSV creator;",
+    "unrelate mem from card across R4;",
+    "delete object instance card;"
+  ]
+}

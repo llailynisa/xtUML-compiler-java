@@ -153,7 +153,7 @@ def load_from_xmi_text(text: str) -> LoadResult:
             prop_id = _id(prop)
             if prop_id:
                 property_by_id[prop_id] = prop
-            # Association member ends are parsed as relationship ends below.
+
             if prop.get("association"):
                 continue
             attributes.append({
@@ -237,8 +237,8 @@ def load_from_xmi_text(text: str) -> LoadResult:
     if not classes:
         return LoadResult(errors=[ModelValidationError("XMI", "Tidak ada UML Class yang dapat diimpor.")])
 
-    # This importer handles structural class models. State machines and activities
-    # need profile-specific parsing, so report them rather than silently dropping them.
+
+
     if any(_kind(e) == "StateMachine" for e in elements):
         warnings.append(ModelValidationError("XMI.stateMachine", "State machine pada XMI belum dipetakan; impor saat ini mencakup struktur class." , severity="warning"))
     if any(_kind(e) in ("OpaqueBehavior", "Activity") for e in elements):

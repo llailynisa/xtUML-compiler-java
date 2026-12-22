@@ -9,9 +9,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set
 
-# ---------------------------------------------------------------------------
-# Konstanta & helper penamaan Java (kontrak bersama)
-# ---------------------------------------------------------------------------
+
+
+
 
 JAVA_KEYWORDS: Set[str] = {
     "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const",
@@ -22,15 +22,15 @@ JAVA_KEYWORDS: Set[str] = {
     "volatile", "while", "true", "false", "null", "var", "record", "yield", "_",
 }
 
-# Nama kelas runtime / hasil generate yang tidak boleh dipakai sebagai nama kelas model.
+
 RESERVED_CLASS_NAMES: Set[str] = {
     "XtumlObject", "Event", "Runtime", "Store", "Relationships", "Multiplicity",
     "CardinalityViolationException", "Ops", "ModelSetup", "Main", "State",
     "String", "Object", "List", "ArrayList", "Integer", "Double", "Boolean", "LocalDate", "Instant", "Math", "System",
 }
 
-# Nama method yang sudah dipakai Object/XtumlObject/state machine: tidak boleh dihasilkan sebagai
-# getter atribut maupun dipakai sebagai nama operasi.
+
+
 RESERVED_GETTERS: Set[str] = {"getClass", "getInstanceId", "getKeyLetters", "getCurrentState"}
 RESERVED_OPERATIONS: Set[str] = RESERVED_GETTERS | {
     "dispatch", "describe", "isDeleted", "markDeleted", "toString", "equals", "hashCode", "notify",
@@ -72,14 +72,14 @@ def const_name(name: str) -> str:
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).upper()
 
 
-# ---------------------------------------------------------------------------
-# Tipe & multiplisitas
-# ---------------------------------------------------------------------------
+
+
+
 
 @dataclass(frozen=True)
 class Multiplicity:
     lower: int
-    upper: Optional[int]  # None = tak terbatas (*)
+    upper: Optional[int]
 
     @staticmethod
     def parse(text: str) -> "Multiplicity":
@@ -107,7 +107,7 @@ class Multiplicity:
 class TypeRef:
     """kind: string|integer|boolean|real|date|timestamp|enum|inst_ref|inst_ref_set|void"""
     kind: str
-    target: Optional[str] = None  # nama enum, atau nama class / key letters
+    target: Optional[str] = None
 
     @staticmethod
     def parse(text: str) -> "TypeRef":
@@ -136,9 +136,9 @@ DATE = TypeRef("date")
 TIMESTAMP = TypeRef("timestamp")
 
 
-# ---------------------------------------------------------------------------
-# Elemen model
-# ---------------------------------------------------------------------------
+
+
+
 
 @dataclass
 class EnumType:
@@ -164,7 +164,7 @@ class Operation:
     params: List[Parameter] = field(default_factory=list)
     return_type: TypeRef = VOID
     is_abstract: bool = False
-    body: List[str] = field(default_factory=list)  # baris OAL
+    body: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -215,13 +215,13 @@ class TransformOperation:
 class Port:
     name: str
     interface: str
-    direction: str  # required | provided
+    direction: str
 
 
 @dataclass
 class State:
     name: str
-    action: List[str] = field(default_factory=list)  # OAL entry action
+    action: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -237,7 +237,7 @@ class StateMachine:
     states: List[State] = field(default_factory=list)
     events: List[EventDef] = field(default_factory=list)
     transitions: List[Transition] = field(default_factory=list)
-    scope: str = "instance"  # instance | class | assigner
+    scope: str = "instance"
 
     def state(self, name: str) -> Optional[State]:
         return next((s for s in self.states if s.name == name), None)
@@ -267,8 +267,8 @@ class RelEnd:
 @dataclass
 class Relationship:
     rel_id: str
-    kind: str  # binary | associative | generalization
-    ends: List[RelEnd] = field(default_factory=list)  # 2 ujung (binary/associative)
+    kind: str
+    ends: List[RelEnd] = field(default_factory=list)
     assoc_class: Optional[str] = None
     supertype: Optional[str] = None
     subtypes: List[str] = field(default_factory=list)
@@ -280,12 +280,12 @@ class Model:
     enums: List[EnumType] = field(default_factory=list)
     classes: List[XtClass] = field(default_factory=list)
     relationships: List[Relationship] = field(default_factory=list)
-    scenario: List[str] = field(default_factory=list)  # OAL untuk Main.java
+    scenario: List[str] = field(default_factory=list)
     interfaces: List[InterfaceDef] = field(default_factory=list)
     external_entities: List[ExternalEntity] = field(default_factory=list)
     transforms: List[TransformOperation] = field(default_factory=list)
 
-    # ---- lookup -----------------------------------------------------------
+
     def get_class(self, name: str) -> Optional[XtClass]:
         return next((c for c in self.classes if c.name == name), None)
 
@@ -329,7 +329,7 @@ class Model:
         ]
         return matches[0] if len(matches) == 1 else None
 
-    # ---- generalisasi -----------------------------------------------------
+
     def supertype_of(self, cls: XtClass) -> Optional[XtClass]:
         for r in self.relationships:
             if r.kind == "generalization" and cls.name in r.subtypes:
@@ -398,7 +398,7 @@ class Model:
         names.update(rel.subtypes)
         return names
 
-    # ---- tipe -> Java -----------------------------------------------------
+
     def class_of_ref(self, t: TypeRef) -> Optional[XtClass]:
         if t.kind in ("inst_ref", "inst_ref_set") and t.target:
             return self.resolve_class(t.target)

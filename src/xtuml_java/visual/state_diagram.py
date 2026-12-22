@@ -46,7 +46,7 @@ def _draw_state_box(dl: DrawList, x: float, y: float, w: float, h: float, st: St
     fill = "#F4FBF6" if is_initial else "#FFFFFF"
     dl.add(Rect(x, y, w, h, fill=fill, outline=outline, rounded=12))
 
-    # Nama State (centered di bagian atas)
+
     dl.add(Text(x + w / 2, y + PAD_Y, st.name, anchor="n", bold=True, color="#111111"))
 
     action_lines = [f"entry / {_truncate(line.strip())}" for line in st.action if line.strip()]
@@ -70,17 +70,17 @@ def build_state_diagram(sm: Optional[StateMachine], class_name: str = "") -> Dra
     sizes: Dict[str, Tuple[float, float]] = {st.name: _state_box_size(st) for st in sm.states}
     edges: List[Tuple[str, str]] = [(tr.source, tr.target) for tr in sm.transitions if tr.source != tr.target]
 
-    # Hitung tata letak kotak state dengan jarak yang lebih lega
+
     positions = layered_layout(sizes, edges, h_gap=130, v_gap=120)
 
-    # Pastikan initial state berada di baris paling atas jika tergeser karena siklus
+
     if sm.initial in positions:
         min_y = min(p[1] for p in positions.values())
         ix, iy = positions[sm.initial]
         if iy > min_y:
             positions[sm.initial] = (ix, min_y - 135)
 
-    # Petakan indeks baris (layer) berdasarkan koordinat Y untuk mendeteksi lompatan baris / siklus
+
     unique_ys = sorted({round(p[1], 1) for p in positions.values()})
     row_of: Dict[str, int] = {
         name: unique_ys.index(round(pos[1], 1)) for name, pos in positions.items()
@@ -88,13 +88,13 @@ def build_state_diagram(sm: Optional[StateMachine], class_name: str = "") -> Dra
     min_left = min(p[0] for p in positions.values())
     max_right = max(positions[n][0] + sizes[n][0] for n in positions)
 
-    # Gambar kotak setiap State
+
     for st in sm.states:
         x, y = positions[st.name]
         w, h = sizes[st.name]
         _draw_state_box(dl, x, y, w, h, st, is_initial=(st.name == sm.initial))
 
-    # Gambar Initial Pseudo-State (lingkaran hitam solid + panah ke initial state)
+
     if sm.initial in positions:
         ix, iy = positions[sm.initial]
         iw, _ = sizes[sm.initial]
@@ -123,7 +123,7 @@ def build_state_diagram(sm: Optional[StateMachine], class_name: str = "") -> Dra
         idx = pair_seen.get((tr.source, tr.target), 0)
         pair_seen[(tr.source, tr.target)] = idx + 1
 
-        # Kasus 1: Self-transition (loop di sisi kanan state)
+
         if tr.source == tr.target:
             loop_w = 42.0 + idx * 22.0
             loop_h = min(sh * 0.55, 30.0)
@@ -145,8 +145,8 @@ def build_state_diagram(sm: Optional[StateMachine], class_name: str = "") -> Dra
         r_src = row_of[tr.source]
         r_dst = row_of[tr.target]
 
-        # Kasus 2: Back-edge (transisi naik kembali ke baris atas, mis. CLOSING -> CLOSED)
-        # Belokkan lewat jalur kiri agar tidak menembus kotak di tengah
+
+
         if r_dst < r_src:
             lane_x = min_left - 55.0 - side_left_lane * 55.0
             side_left_lane += 1
@@ -156,8 +156,8 @@ def build_state_diagram(sm: Optional[StateMachine], class_name: str = "") -> Dra
             deferred_labels.append((lane_x, (scy + tcy) / 2, tr.event))
             continue
 
-        # Kasus 3: Skip-layer edge (melompati >= 2 baris ke bawah, mis. BORROWED -> RETURNED)
-        # Belokkan lewat jalur kanan agar tidak menabrak state di baris tengah
+
+
         if r_dst - r_src > 1:
             lane_x = max_right + 55.0 + side_right_lane * 55.0
             side_right_lane += 1
@@ -167,7 +167,7 @@ def build_state_diagram(sm: Optional[StateMachine], class_name: str = "") -> Dra
             deferred_labels.append((lane_x, (scy + tcy) / 2, tr.event))
             continue
 
-        # Kasus 4: Transisi antar baris bersebelahan atau pada baris yang sama
+
         has_reverse = (tr.target, tr.source) in pair_counts
         total_same_dir = pair_counts[(tr.source, tr.target)]
 
@@ -187,28 +187,45 @@ def build_state_diagram(sm: Optional[StateMachine], class_name: str = "") -> Dra
             p_start = clip_to_rect(scx, scy, sw, sh, mid_x, mid_y)
             p_end = clip_to_rect(tcx, tcy, tw, th, mid_x, mid_y)
             dl.arrow([p_start, (mid_x, mid_y), p_end], head="open", color="#2C3E50")
-            deferred_labels.append((mid_x, mid_y, tr.event))
+            label_offset = perp((scx, scy), (tcx, tcy), 14.0)
+            deferred_labels.append((mid_x + label_offset[0], mid_y + label_offset[1], tr.event))
         else:
             dl.arrow([p_start, p_end], head="open", color="#2C3E50")
             mid_x = (p_start[0] + p_end[0]) / 2
             mid_y = (p_start[1] + p_end[1]) / 2
-            deferred_labels.append((mid_x, mid_y, tr.event))
+            label_offset = perp((scx, scy), (tcx, tcy), 14.0)
+            deferred_labels.append((mid_x + label_offset[0], mid_y + label_offset[1], tr.event))
 
-    # Gambar semua label event paling akhir dengan pencegahan tabrakan antar label
+
+
     used_rects: List[Tuple[float, float, float, float]] = []
+    for state_name, (x, y) in positions.items():
+        w, h = sizes[state_name]
+        used_rects.append((x - 5, y - 5, x + w + 5, y + h + 5))
     for lx, ly, text in deferred_labels:
         w = text_width(text) + 8
         h = LINE_H + 4
         cx_lbl, cy_lbl = lx, ly
-        for _ in range(8):
-            rx0, ry0, rx1, ry1 = cx_lbl - w / 2, cy_lbl - h / 2, cx_lbl + w / 2, cy_lbl + h / 2
+        candidates = [(cx_lbl, cy_lbl)]
+        for radius in range(1, 6):
+            dy = (LINE_H + 5) * radius
+            dx = (w + 8) * radius
+            candidates.extend([
+                (cx_lbl, cy_lbl - dy),
+                (cx_lbl, cy_lbl + dy),
+                (cx_lbl - dx, cy_lbl),
+                (cx_lbl + dx, cy_lbl),
+            ])
+        for candidate_x, candidate_y in candidates:
+            rx0, ry0 = candidate_x - w / 2, candidate_y - h / 2
+            rx1, ry1 = candidate_x + w / 2, candidate_y + h / 2
             if not any(rx0 < ux1 and rx1 > ux0 and ry0 < uy1 and ry1 > uy0 for ux0, uy0, ux1, uy1 in used_rects):
+                cx_lbl, cy_lbl = candidate_x, candidate_y
                 break
-            cy_lbl += LINE_H + 4
         used_rects.append((cx_lbl - w / 2, cy_lbl - h / 2, cx_lbl + w / 2, cy_lbl + h / 2))
         dl.label(cx_lbl, cy_lbl, text, bg=True, color="#1A237E")
 
-    # Judul diagram di pojok kiri atas (sebelum normalize)
+
     if class_name:
         x0, y0, _, _ = dl._extent()
         dl.add(Text(x0, y0 - 32, f"State Machine: {class_name}", anchor="nw", bold=True, color="#111111"))

@@ -35,8 +35,8 @@ class OalContext:
     selected_type: Optional[TypeRef] = None
     has_rcvd_evt: bool = False
     event_params: Dict[str, TypeRef] = field(default_factory=dict)
-    # Target yang melekat pada event instance OAL yang dibuat dengan
-    # ``create event instance ... to <target>``.
+
+
     event_targets: Dict[str, str] = field(default_factory=dict)
 
     def copy(self) -> "OalContext":
@@ -289,7 +289,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
     if not e:
         return "", VOID
 
-    # 1. Logical OR
+
     split = _split_top_level(e, ("or", "||"))
     if split:
         l_code, _, r_code = split
@@ -299,7 +299,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             raise ValueError("Operator logika memerlukan operand boolean.")
         return f"({lj} || {rj})", BOOLEAN
 
-    # 2. Logical AND
+
     split = _split_top_level(e, ("and", "&&"))
     if split:
         l_code, _, r_code = split
@@ -309,7 +309,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             raise ValueError("Operator logika memerlukan operand boolean.")
         return f"({lj} && {rj})", BOOLEAN
 
-    # 3. Unary NOT
+
     m_not = re.fullmatch(r"(?:not\b\s*|!\s*)(.+)", e, re.IGNORECASE)
     if m_not:
         inner_j, inner_type = translate_expr(m_not.group(1), ctx)
@@ -317,7 +317,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             raise ValueError("Operator not memerlukan operand boolean.")
         return f"(!{inner_j})", BOOLEAN
 
-    # 4. Equality (==, !=)
+
     split = _split_top_level(e, ("==", "!="))
     if split:
         l_code, op, r_code = split
@@ -335,7 +335,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             return (eq_call if op == "==" else f"!{eq_call}"), BOOLEAN
         return f"({lj} {op} {rj})", BOOLEAN
 
-    # 5. Relational (<, >, <=, >=)
+
     split = _split_top_level(e, ("<=", ">=", "<", ">"))
     if split:
         l_code, op, r_code = split
@@ -347,7 +347,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             raise ValueError(f"Operator '{op}' memerlukan operand numerik.")
         return f"({lj} {op} {rj})", BOOLEAN
 
-    # 6. Additive (+, -)
+
     split = _split_top_level(e, ("+", "-"))
     if split:
         l_code, op, r_code = split
@@ -362,7 +362,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
         res_t = REAL if (lt.kind == "real" or rt.kind == "real") else INTEGER
         return f"({lj} {op} {rj})", res_t
 
-    # 7. Multiplicative (*, /, %)
+
     split = _split_top_level(e, ("*", "/", "%"))
     if split:
         l_code, op, r_code = split
@@ -373,7 +373,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
         res_t = REAL if (lt.kind == "real" or rt.kind == "real") else INTEGER
         return f"({lj} {op} {rj})", res_t
 
-    # 8. Unary numeric signs
+
     m_sign = re.fullmatch(r"([+-])\s*(.+)", e)
     if m_sign:
         op, operand = m_sign.groups()
@@ -382,7 +382,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             raise ValueError(f"Operator unary '{op}' memerlukan operand numerik.")
         return f"({op}{operand_j})", operand_t
 
-    # 9. Built-in unary OAL functions: empty, not_empty, cardinality
+
     m_builtin = re.fullmatch(r"(empty|not_empty|cardinality)\s*(?:\((.+)\)|\s+([A-Za-z_][A-Za-z0-9_.]*))", e, re.IGNORECASE)
     if m_builtin:
         fn, arg_paren, arg_space = m_builtin.groups()
@@ -397,7 +397,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
         ret_t = INTEGER if fn == "cardinality" else BOOLEAN
         return f"{java_fn}({aj})", ret_t
 
-    # 10. Bridge call to a declared external entity
+
     m_bridge = re.fullmatch(
         r"bridge\s+([A-Za-z_][A-Za-z0-9_]*)::([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?",
         e,
@@ -417,7 +417,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             args_raw or "", ctx,
         )
 
-    # 11. Transform call to a declared class transform
+
     m_transform = re.fullmatch(
         r"transform\s+([A-Za-z_][A-Za-z0-9_]*)::([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?",
         e,
@@ -437,7 +437,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             args_raw or "", ctx,
         )
 
-    # 12. Enum literal: EnumName::VALUE -> EnumName.VALUE
+
     m_enum = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)::([A-Za-z_][A-Za-z0-9_]*)", e)
     if m_enum:
         ename, val = m_enum.groups()
@@ -445,11 +445,11 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             return f"{ename}.{val}", TypeRef("enum", ename)
         raise ValueError(f"Enum '{ename}' tidak ditemukan.")
 
-    # 13. String literal
+
     if len(e) >= 2 and e.startswith('"') and e.endswith('"'):
         return e, STRING
 
-    # 14. Date literal
+
     m_date = re.fullmatch(r'date\s*\(\s*"([^"]+)"\s*\)', e, re.IGNORECASE)
     if m_date:
         value = m_date.group(1)
@@ -461,7 +461,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             raise ValueError(f"Literal date harus berupa tanggal ISO valid (YYYY-MM-DD): {value!r}.") from ex
         return f'LocalDate.parse("{value}")', DATE
 
-    # 15. Timestamp literal
+
     m_timestamp = re.fullmatch(r'timestamp\s*\(\s*"([^"]+)"\s*\)', e, re.IGNORECASE)
     if m_timestamp:
         value = m_timestamp.group(1)
@@ -480,7 +480,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             ) from ex
         return f'Instant.parse("{value}")', TIMESTAMP
 
-    # 16. Boolean / null / numeric literals
+
     if e.lower() in ("true", "false"):
         return f"Ops.bool({e.lower()})", BOOLEAN
     if e.lower() == "null":
@@ -492,7 +492,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
     if re.fullmatch(r"\.\d+", e):
         return "0" + e, REAL
 
-    # 17. Method call pada objek: target.op(p1: val1, ...) atau target.op(val1)
+
     m_call = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\((.*)\)", e)
     if m_call:
         target_name, op_name, args_raw = m_call.groups()
@@ -521,7 +521,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             ret_t = op_def.return_type if op_def else VOID
             return f"{target_java}.{op_name}({', '.join(args_j)})", ret_t
 
-    # 18. Member access: self.attr, selected.attr, rcvd_evt.param, param.name, var.attr
+
     m_member = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)", e)
     if m_member:
         obj_name, member = m_member.groups()
@@ -549,7 +549,7 @@ def translate_expr(expr: str, ctx: OalContext) -> Tuple[str, TypeRef]:
             raise ValueError(f"Atribut '{member}' tidak ditemukan pada kelas '{target_cls.name}'.")
         return f"{target_java}.{getter_name(member)}()", attr.type
 
-    # 19. Simple identifier: self, selected, sender, atau variabel lokal/parameter
+
     if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", e):
         return _resolve_target(e, ctx)
 

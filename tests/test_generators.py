@@ -26,7 +26,7 @@ class Generators(unittest.TestCase):
     def test_single_public_class_and_package(self):
         self.assertTrue(MAIN_CODE.startswith("package shop;"))
         self.assertEqual(MAIN_CODE.count("package shop;"), 1)
-        # Hanya boleh ada 1 top-level public class (Main)
+
         top_level_publics = [
             line for line in MAIN_CODE.splitlines()
             if line.startswith("public ")
@@ -45,7 +45,7 @@ class Generators(unittest.TestCase):
         self.assertIn('return "PROD";', MAIN_CODE)
 
     def test_java_util_imports_only_when_used(self):
-        # Cek apakah import berada di bagian atas file (deduplicated)
+
         res = load_from_text(
             '{"package":"p","classes":['
             '{"name":"A","attributes":[{"name":"items","type":"inst_ref_set:B"}]},'
@@ -95,7 +95,7 @@ class Generators(unittest.TestCase):
         ):
             self.assertIn(needle, MAIN_CODE)
 
-        # Pastikan CardPayment mewarisi dispatch dari Payment.
+
         card_payment_section = MAIN_CODE.split("class CardPayment extends Payment")[1].split("class BankTransfer extends Payment")[0]
         self.assertNotIn("dispatch", card_payment_section)
 

@@ -29,7 +29,7 @@ def test_build_state_diagram_for_ecommers_order() -> None:
     assert dl.width > 0
     assert dl.height > 0
 
-    # Pastikan initial marker (Ellipse), state boxes (Rect), dan panah (Line) tergambar
+
     assert any(isinstance(it, Ellipse) for it in dl.items)
     assert any(isinstance(it, Rect) for it in dl.items)
     assert any(isinstance(it, Line) for it in dl.items)

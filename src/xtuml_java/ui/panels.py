@@ -12,7 +12,7 @@ from ..loader.validator import ModelValidationError
 from ..visual.layout import FONT_PX, DrawList, Ellipse, Line, Polygon, Rect, Text
 from ..visual.state_transition_table import build_state_transition_table
 
-# Palet warna Clean Light Modern (Slate & Indigo)
+
 PALETTE = {
     "bg_app": "#F8FAFC",
     "bg_card": "#FFFFFF",
@@ -265,7 +265,7 @@ class JsonEditorPanel(tk.Frame):
         self.editor = _CodeTextArea(self, readonly=False, mode="json")
         self.editor.configure(highlightthickness=0)
         self.editor.pack(fill="both", expand=True)
-        self.text = self.editor.text  # kompatibilitas jika ada referensi langsung ke .text
+        self.text = self.editor.text
 
     def format_json(self) -> None:
         raw = self.get_text().strip()
@@ -275,7 +275,7 @@ class JsonEditorPanel(tk.Frame):
             parsed = json.loads(raw)
             self.set_text(json.dumps(parsed, indent=2))
         except json.JSONDecodeError:
-            pass  # Biarkan error JSON tetap ditangani panel error saat compile
+            pass
 
     def get_text(self) -> str:
         return self.editor.get_value()
@@ -327,7 +327,7 @@ class DiagramCanvasPanel(tk.Frame):
         wrap.rowconfigure(0, weight=1)
         wrap.columnconfigure(0, weight=1)
 
-        # Interaksi drag-to-pan dan Ctrl+MouseWheel zoom
+
         self.canvas.bind("<ButtonPress-1>", self._start_pan)
         self.canvas.bind("<B1-Motion>", self._do_pan)
         self.canvas.bind("<Control-MouseWheel>", self._on_ctrl_wheel)

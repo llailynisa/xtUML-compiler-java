@@ -35,12 +35,12 @@ def test_load_ecommers_schema_valid() -> None:
     assert len(order.state_machine.states) == 9
     assert len(order.state_machine.transitions) == 10
 
-    # Cek lookup via key_letters
+
     product = model.class_by_key("PROD")
     assert product is not None
     assert product.name == "Product"
 
-    # Cek inheritance-aware helpers
+
     card_payment = model.get_class("CardPayment")
     payment = model.get_class("Payment")
     assert card_payment is not None and payment is not None
@@ -72,23 +72,23 @@ def test_non_object_root() -> None:
 def test_validation_errors_with_specific_paths() -> None:
     """Input JSON dengan berbagai kesalahan skema melaporkan daftar error ber-path spesifik."""
     broken_model = {
-        "package": "class",  # keyword Java -> invalid
+        "package": "class",
         "enums": [
-            {"name": "Status", "values": []},  # values kosong -> invalid
-            {"name": "String", "values": ["A", "A"]},  # reserved name & duplikat nilai
+            {"name": "Status", "values": []},
+            {"name": "String", "values": ["A", "A"]},
         ],
         "classes": [
             {
                 "name": "Order",
                 "key_letters": "ORD",
                 "attributes": [
-                    {"name": "id", "type": "unknown_type"},  # tipe tidak valid
-                    {"name": "class", "type": "string"},  # getter getClass() reserved
-                    {"name": "state", "type": "enum:MissingEnum"},  # enum tidak ada
+                    {"name": "id", "type": "unknown_type"},
+                    {"name": "class", "type": "string"},
+                    {"name": "state", "type": "enum:MissingEnum"},
                 ],
                 "operations": [
                     {
-                        "name": "dispatch",  # nama operasi reserved
+                        "name": "dispatch",
                         "params": [{"name": "1bad", "type": "inst_ref:GhostClass"}],
                         "return_type": "void",
                     }
@@ -108,15 +108,15 @@ def test_validation_errors_with_specific_paths() -> None:
                 "rel_id": "R1",
                 "kind": "binary",
                 "ends": [
-                    {"class_name": "Order", "multiplicity": "5..2"},  # batas atas < batas bawah
-                    {"class_name": "GhostClass", "multiplicity": "1"},  # kelas tidak ada
+                    {"class_name": "Order", "multiplicity": "5..2"},
+                    {"class_name": "GhostClass", "multiplicity": "1"},
                 ],
             },
             {
                 "rel_id": "R2",
                 "kind": "generalization",
                 "supertype": "Order",
-                "subtypes": ["Order"],  # subtype == supertype
+                "subtypes": ["Order"],
             },
         ],
     }

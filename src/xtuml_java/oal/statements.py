@@ -42,7 +42,7 @@ def _parse_chain(chain_str: str, ctx: OalContext) -> Tuple[str, TypeRef, List[Tu
             raise ValueError(f"Segmen relasi tidak valid: {seg}")
         head_tok, phrase_tok, bracket_tok = m.groups()
 
-        # Support standard KEY[R#.'phrase'] and legacy R#[KEY] navigation forms.
+
         rel = ctx.model.get_relationship(head_tok)
         qualifier: Optional[str] = bracket_tok
         phrase: Optional[str] = phrase_tok
@@ -195,7 +195,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
     if s.endswith(";"):
         s = s[:-1].strip()
 
-    # 1a. create event instance <ev_var> of <ClassOrKey>:<Event>[(p1: v1, ...)]
+
     m_create_ev = re.fullmatch(
         r"create\s+event\s+instance\s+([A-Za-z_][A-Za-z0-9_]*)\s+of\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*((?:'[^']+'|\"[^\"]+\"|[A-Za-z_][A-Za-z0-9_]*))(?:\s*\((.*)\))?(?:\s+to\s+([A-Za-z_][A-Za-z0-9_]*))?",
         s, re.IGNORECASE,
@@ -219,7 +219,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
             ctx.event_targets[vname] = target_var
         return f"Event {jvar} = {ev_expr};"
 
-    # 1b. create object instance <var> of <KEY_LETTERS_OR_CLASS>
+
     m_create = re.fullmatch(r"create\s+object\s+instance\s+([A-Za-z_][A-Za-z0-9_]*)\s+of\s+([A-Za-z_][A-Za-z0-9_]*)", s, re.IGNORECASE)
     if m_create:
         vname, cls_ref = m_create.groups()
@@ -235,14 +235,14 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
         ctx.vars[vname] = tref
         return f"{target_cls.name} {jvar} = new {target_cls.name}();"
 
-    # 2. delete object instance <var>
+
     m_del = re.fullmatch(r"delete\s+object\s+instance\s+([A-Za-z_][A-Za-z0-9_]*)", s, re.IGNORECASE)
     if m_del:
         vname = m_del.group(1)
         vj, _ = translate_expr(vname, ctx)
         return f"Store.delete({vj});"
 
-    # 3. relate <x> to <y> across <R#> [using <assoc>]
+
     m_rel = re.fullmatch(
         r"relate\s+([A-Za-z_][A-Za-z0-9_]*)\s+to\s+([A-Za-z_][A-Za-z0-9_]*)\s+across\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*'[^']+')?)(?:\s+using\s+([A-Za-z_][A-Za-z0-9_]*))?",
         s, re.IGNORECASE,
@@ -267,7 +267,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
             return f"Relationships.relate({json.dumps(rel_id)}, {xj}, {yj}, {json.dumps(phrase)});"
         return f"Relationships.relate({json.dumps(rel_id)}, {xj}, {yj});"
 
-    # 4. unrelate <x> from <y> across <R#> [using <assoc>]
+
     m_unrel = re.fullmatch(
         r"unrelate\s+([A-Za-z_][A-Za-z0-9_]*)\s+from\s+([A-Za-z_][A-Za-z0-9_]*)\s+across\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*'[^']+')?)(?:\s+using\s+([A-Za-z_][A-Za-z0-9_]*))?",
         s, re.IGNORECASE,
@@ -292,7 +292,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
             return f"Relationships.unrelate({json.dumps(rel_id)}, {xj}, {yj}, {json.dumps(phrase)});"
         return f"Relationships.unrelate({json.dumps(rel_id)}, {xj}, {yj});"
 
-    # 5. select any|many <var> from instances of <CLS> [where (<cond>)]
+
     m_sel_inst = re.fullmatch(
         r"select\s+(one|any|many)\s+([A-Za-z_][A-Za-z0-9_]*)\s+from\s+instances\s+of\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+where\s+(.+))?",
         s, re.IGNORECASE,
@@ -321,7 +321,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
         ctx.vars[vname] = res_type
         return f"{ctx.model.java_type(res_type)} {jvar} = {call};"
 
-    # 6. select one|any|many <var> related by <chain> [where (<cond>)]
+
     m_sel_rel = re.fullmatch(
         r"select\s+(one|any|many)\s+([A-Za-z_][A-Za-z0-9_]*)\s+related\s+by\s+(.+?)(?:\s+where\s+(.+))?",
         s, re.IGNORECASE,
@@ -331,7 +331,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
         card = card.lower()
         return _emit_navigation(card, vname, chain_str.strip(), where_raw, ctx)
 
-    # 7a. generate <ClassOrKey>:<Event>[(p1: v1, ...)] to <target> [for <delay>]
+
     m_gen = re.fullmatch(
         r"generate\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*((?:'[^']+'|\"[^\"]+\"|[A-Za-z_][A-Za-z0-9_]*))(?:\s*\((.*)\))?\s+to\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(class|assigner|creator))?(?:\s+for\s+(.+))?",
         s, re.IGNORECASE,
@@ -365,7 +365,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
             return f"Runtime.generateDelayed({target_j}, {ev_expr}, {delay_j});"
         return f"Runtime.generate({target_j}, {ev_expr});"
 
-    # 7b. generate <event_var> to <target> [for <delay>]
+
     m_gen_var_without_target = re.fullmatch(
         r"generate\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+for\s+(.+))?",
         s, re.IGNORECASE,
@@ -386,7 +386,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
             return f"Runtime.generateDelayed({target_j}, {ev_j}, {delay_j});"
         return f"Runtime.generate({target_j}, {ev_j});"
 
-    # 7c. generate <event_var> to <target> [for <delay>]
+
     m_gen_var = re.fullmatch(
         r"generate\s+([A-Za-z_][A-Za-z0-9_]*)\s+to\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(class|assigner|creator))?(?:\s+for\s+(.+))?",
         s, re.IGNORECASE,
@@ -424,7 +424,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
             return f"Runtime.generateDelayed({target_j}, {ev_j}, {delay_j});"
         return f"Runtime.generate({target_j}, {ev_j});"
 
-    # 7d. send <Interface>::<Message>(parameter: value, ...)
+
     m_send = re.fullmatch(
         r"send\s+([A-Za-z_][A-Za-z0-9_]*)::([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?",
         s,
@@ -453,7 +453,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
         event_expr = f'Event.of("{message.name}"{", " if key_values else ""}{", ".join(key_values)})'
         return f'MessageBus.send("{interface.name}", {event_expr});'
 
-    # 8. return [<expr>]
+
     if s.lower() == "return":
         if ctx.return_type != VOID:
             raise ValueError("Operasi ini harus mengembalikan nilai.")
@@ -467,7 +467,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
             raise ValueError("Tipe nilai return tidak cocok dengan return_type operasi.")
         return f"return {rj};"
 
-    # 9. Attribute assignment: <obj>.<attr> = <expr>
+
     m_attr_assign = re.fullmatch(
         r"(?:assign\s+)?([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)",
         s,
@@ -487,7 +487,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
             raise ValueError(f"Tipe nilai tidak cocok dengan atribut '{attr_name}'.")
         return f"{target_j}.{setter_name(attr_name)}({rhs_j});"
 
-    # 10. Local variable assignment: [assign] <var> = <expr>
+
     m_var_assign = re.fullmatch(r"(?:assign\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)", s, re.IGNORECASE)
     if m_var_assign:
         vname, rhs = m_var_assign.groups()
@@ -502,7 +502,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
         ctx.vars[vname] = rhs_t
         return f"{ctx.model.java_type(rhs_t)} {jvar} = {rhs_j};"
 
-    # 11. Invoke an object operation explicitly
+
     m_invoke = re.fullmatch(r"invoke\s+(.+)", s, re.IGNORECASE)
     if m_invoke:
         call = m_invoke.group(1).strip()
@@ -516,7 +516,7 @@ def translate_single_statement(stmt: str, ctx: OalContext) -> str:
         call_j, _ = translate_expr(s, ctx)
         return f"{call_j};"
 
-    # 12. Operation invocation statement: <obj>.<op>(...)
+
     if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\(.*\)", s):
         call_j, _ = translate_expr(s, ctx)
         return f"{call_j};"

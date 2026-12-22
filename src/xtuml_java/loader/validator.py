@@ -21,7 +21,7 @@ from ..ir.model import (
 class ModelValidationError:
     path: str
     message: str
-    severity: str = "error"  # "error" | "warning"
+    severity: str = "error"
 
 
 def _check_ident(name: Any, path: str, errors: List[ModelValidationError], label: str = "Nama") -> bool:
@@ -48,7 +48,7 @@ def validate_raw_model(data: Any) -> List[ModelValidationError]:
     if not isinstance(data, dict):
         return [ModelValidationError("$", "Root JSON harus berupa objek (dictionary).")]
 
-    # 1. Validasi package
+
     pkg = data.get("package")
     if not isinstance(pkg, str) or not pkg.strip():
         errors.append(ModelValidationError("package", "Field 'package' wajib diisi string."))
@@ -59,7 +59,7 @@ def validate_raw_model(data: Any) -> List[ModelValidationError]:
                 errors.append(ModelValidationError("package", f"Nama package '{pkg}' mengandung segmen tidak valid '{p}'."))
                 break
 
-    # 2. Validasi enums
+
     enums_raw = data.get("enums", [])
     declared_enums: Set[str] = set()
     if not isinstance(enums_raw, list):
@@ -92,7 +92,7 @@ def validate_raw_model(data: Any) -> List[ModelValidationError]:
                         errors.append(ModelValidationError(vpath, f"Duplikat nilai enum '{v}'."))
                     seen_vals.add(v)
 
-    # 3. Kumpulkan identitas kelas terlebih dahulu untuk cross-reference
+
     classes_raw = data.get("classes", [])
     declared_classes: Set[str] = set()
     declared_keys: Set[str] = set()
@@ -286,13 +286,13 @@ def validate_raw_model(data: Any) -> List[ModelValidationError]:
                 seen_params.add(pname)
             _validate_typeref(param.get("type"), f"{ppath}.type")
 
-    # 4. Validasi detail tiap kelas (attributes, operations, state_machine)
+
     for i, c in enumerate(classes_raw):
         if not isinstance(c, dict):
             continue
         cpath = f"classes[{i}]"
 
-        # Attributes
+
         attrs = c.get("attributes", [])
         if not isinstance(attrs, list):
             errors.append(ModelValidationError(f"{cpath}.attributes", "Field 'attributes' harus berupa list."))
@@ -312,7 +312,7 @@ def validate_raw_model(data: Any) -> List[ModelValidationError]:
                 seen_attrs.add(aname)
             _validate_typeref(a.get("type"), f"{apath}.type", allow_void=False)
 
-        # Operations
+
         ops = c.get("operations", [])
         if not isinstance(ops, list):
             errors.append(ModelValidationError(f"{cpath}.operations", "Field 'operations' harus berupa list."))
@@ -367,7 +367,7 @@ def validate_raw_model(data: Any) -> List[ModelValidationError]:
             if port.get("direction") not in ("required", "provided"):
                 errors.append(ModelValidationError(f"{ppath}.direction", "Direction harus 'required' atau 'provided'."))
 
-        # State Machine
+
         sm = c.get("state_machine")
         if sm is not None:
             smpath = f"{cpath}.state_machine"
@@ -443,7 +443,7 @@ def validate_raw_model(data: Any) -> List[ModelValidationError]:
                     if evn not in declared_events and evn not in declared_event_labels:
                         errors.append(ModelValidationError(f"{trpath}.event", f"Event '{evn}' tidak dikenal di state machine ini."))
 
-    # 5. Validasi relationships
+
     rels_raw = data.get("relationships", [])
     if not isinstance(rels_raw, list):
         errors.append(ModelValidationError("relationships", "Field 'relationships' harus berupa list."))

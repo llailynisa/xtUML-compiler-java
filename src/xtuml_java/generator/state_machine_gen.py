@@ -28,7 +28,7 @@ def generate_state_machine(model: Model, cls: XtClass, todos: Optional[List[str]
 
     lines: List[str] = []
 
-    # 1. Enum State dengan label nama asli state
+
     lines.append("    public enum State {")
     for idx, st in enumerate(sm.states):
         sep = "," if idx < len(sm.states) - 1 else ";"
@@ -40,7 +40,7 @@ def generate_state_machine(model: Model, cls: XtClass, todos: Optional[List[str]
     lines.append("    }")
     lines.append("")
 
-    # 2. Field currentState & getter getCurrentState()
+
     init_const = const_name(sm.initial)
     lines.append(f"    protected State currentState = State.{init_const};")
     lines.append("")
@@ -49,7 +49,7 @@ def generate_state_machine(model: Model, cls: XtClass, todos: Optional[List[str]
     lines.append("    }")
     lines.append("")
 
-    # 3. dispatch(Event event)
+
     lines.append("    @Override")
     lines.append("    public void dispatch(Event event) {")
     lines.append("        if (event == null) {")
@@ -78,7 +78,7 @@ def generate_state_machine(model: Model, cls: XtClass, todos: Optional[List[str]
     lines.append("    }")
     lines.append("")
 
-    # 4. enter(State next, Event rcvd_evt)
+
     lines.append("    private void enter(State next, Event rcvd_evt) {")
     lines.append("        this.currentState = next;")
     lines.append('        Ops.logState(describe() + " -> " + next);')
@@ -92,7 +92,7 @@ def generate_state_machine(model: Model, cls: XtClass, todos: Optional[List[str]
     lines.append("    }")
     lines.append("")
 
-    # 5. action_<State>(Event rcvd_evt)
+
     for st in sm.states:
         ev_params = _event_params_for_state(sm.events, sm.transitions, st.name)
         res = translate_action(

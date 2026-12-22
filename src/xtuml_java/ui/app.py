@@ -42,7 +42,7 @@ class JsonRulesDialog(tk.Toplevel):
         ui_font = get_ui_family(self)
         mono_font = get_mono_family(self)
 
-        # Header
+
         header = tk.Frame(self, bg=PALETTE["bg_card"], padx=20, pady=14)
         header.pack(fill="x")
         tk.Label(
@@ -64,7 +64,7 @@ class JsonRulesDialog(tk.Toplevel):
 
         tk.Frame(self, height=1, bg=PALETTE["border"]).pack(fill="x")
 
-        # Scrollable body
+
         container = tk.Frame(self, bg=PALETTE["bg_app"])
         container.pack(fill="both", expand=True)
 
@@ -80,14 +80,14 @@ class JsonRulesDialog(tk.Toplevel):
         canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
-        # Dukungan scroll dengan mouse wheel
+
         def _on_wheel(event: tk.Event) -> None:
             canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
 
         canvas.bind_all("<MouseWheel>", _on_wheel)
         self.bind("<Destroy>", lambda _e: canvas.unbind_all("<MouseWheel>"))
 
-        # Helper builder konten
+
         def add_section(title: str) -> tk.Frame:
             card = tk.Frame(
                 body,
@@ -186,7 +186,7 @@ class JsonRulesDialog(tk.Toplevel):
                             minsize=w * 7,
                             weight=1 if col_idx == last_col else 0,
                         )       
-                 # 1. Struktur Utama
+
         s1 = add_section("1. Struktur Utama JSON")
         add_table(
             s1,
@@ -202,13 +202,13 @@ class JsonRulesDialog(tk.Toplevel):
             [16, 16, 8, 44],
         )
 
-        # 2. Enum
+
         s2 = add_section("2. Enum")
         add_code(s2, '{ "name": "SlotStatus", "values": ["FREE", "OCCUPIED"] }')
         add_text(s2, "• Dipakai sebagai tipe atribut dengan format enum:SlotStatus.")
         add_text(s2, "• Nilainya ditulis di OAL sebagai SlotStatus::FREE.")
 
-        # 3. Class, Atribut, Operasi, State Machine
+
         s3 = add_section("3. Class, Atribut, Operasi & State Machine")
         add_table(
             s3,
@@ -293,7 +293,7 @@ send OrderService::CancelOrder(orderId: param.id);''')
         add_text(s3, "• Setiap interface mendefinisikan messages dan parameter bertipe. Port class harus menunjuk interface yang dikenal dan berarah required atau provided.")
         add_text(s3, "• send hanya diizinkan dari class dengan required port untuk interface tersebut. Pesan dipublikasikan ke antrean MessageBus; binding otomatis ke implementasi provided belum tersedia.")
 
-        # 4. Relasi
+
         s4 = add_section("4. Relasi")
         add_text(s4, "Semua relasi memiliki rel_id (unik) dan kind. Nilai multiplicity valid: 1, 0..1, 0..*, 1..*.")
         add_code(
@@ -313,7 +313,7 @@ send OrderService::CancelOrder(orderId: param.id);''')
 { "rel_id": "R5", "kind": "generalization", "supertype": "Gate", "subtypes": ["EntryGate", "ExitGate"] }""",
         )
 
-        # 5. Scenario (OAL)
+
         s5 = add_section("5. Scenario & Sintaks OAL")
         add_code(
             s5,
@@ -328,7 +328,7 @@ generate Payment:Authorize() to pay;""",
         add_text(s5, "• Event ke diri sendiri (to self) diproses lebih dulu daripada event dari luar.")
         add_text(s5, "• Event yang tidak punya transisi pada state saat ini diabaikan dengan log [IGNORED].")
 
-        # 6. Yang Divalidasi Compiler
+
         s6 = add_section("6. Pemeriksaan & Validasi Compiler")
         add_table(
             s6,
@@ -346,14 +346,14 @@ generate Payment:Authorize() to pay;""",
             [62, 22],
         )
 
-        # 7. Keterbatasan yang Diketahui
+
         s7 = add_section("7. Keterbatasan yang Diketahui")
         add_text(s7, "• Field JSON yang tidak dikenal (misalnya salah ketik state_machin) diabaikan tanpa peringatan.")
         add_text(s7, "• State yang tidak punya transisi masuk (tidak terjangkau) tidak diberi peringatan.")
         add_text(s7, "• Tipe real dan event dengan parameter belum diuji secara menyeluruh.")
         add_text(s7, "• Nama class, atribut, atau state yang sama dengan keyword Java belum diuji.")
 
-        # Footer action bar
+
         tk.Frame(self, height=1, bg=PALETTE["border"]).pack(fill="x")
         footer = tk.Frame(self, bg=PALETTE["bg_card"], padx=20, pady=10)
         footer.pack(fill="x")
@@ -378,7 +378,7 @@ class XtumlApp(tk.Tk):
         self._configure_styles()
         self._build()
 
-    # ------------------------------------------------------------------ Tema & Styling
+
     def _configure_styles(self) -> None:
         style = ttk.Style(self)
         if "clam" in style.theme_names():
@@ -454,7 +454,7 @@ class XtumlApp(tk.Tk):
         style.configure("TPanedwindow", background=PALETTE["bg_app"])
         style.configure("Sash", sashthickness=6, sashrelief="flat", background=PALETTE["bg_app"])
 
-    # ------------------------------------------------------------------ Layout UI
+
     def _build(self) -> None:
         ui_font = get_ui_family(self)
 
@@ -478,7 +478,7 @@ class XtumlApp(tk.Tk):
             font=(ui_font, 10),
         ).pack(side="left", pady=(2, 0))
 
-        # Action group kanan: Simpan & Export
+
         right_actions = tk.Frame(topbar, bg=PALETTE["bg_card"])
         right_actions.pack(side="right")
 
@@ -497,7 +497,7 @@ class XtumlApp(tk.Tk):
         )
         self.btn_exp_all.pack(side="left", padx=(3, 0))
 
-        # Action group tengah: Buka JSON, Aturan JSON, Compile
+
         center_actions = tk.Frame(topbar, bg=PALETTE["bg_card"])
         center_actions.pack(side="right", padx=(0, 18))
 
@@ -588,7 +588,7 @@ class XtumlApp(tk.Tk):
         for b in (self.btn_save, self.btn_exp, self.btn_exp_all):
             b.configure(state=st)
 
-    # ------------------------------------------------------------------ Aksi
+
     def show_json_rules(self) -> None:
         if self._rules_win is not None and self._rules_win.winfo_exists():
             self._rules_win.lift()
@@ -689,9 +689,9 @@ class XtumlApp(tk.Tk):
                 for state in cls.state_machine.states:
                     if not state.action:
                         continue
-                    # State action dapat memakai rcvd_evt.<param>. Kumpulkan
-                    # parameter dari event yang transisinya masuk ke state ini,
-                    # sama seperti yang dilakukan generator state machine.
+
+
+
                     incoming_events = {
                         transition.event
                         for transition in cls.state_machine.transitions

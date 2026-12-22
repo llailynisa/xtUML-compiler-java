@@ -17,8 +17,8 @@ RUNTIME_FILES = ["XtumlObject", "Event", "Runtime", "Store", "Relationships", "M
 @dataclass
 class GeneratedProject:
     package: str
-    files: Dict[str, str] = field(default_factory=dict)  # "Nama.java" -> isi (urutan penyisipan dipertahankan)
-    todos: List[str] = field(default_factory=list)       # OAL yang tidak dapat diterjemahkan
+    files: Dict[str, str] = field(default_factory=dict)
+    todos: List[str] = field(default_factory=list)
 
 
 def runtime_sources(package: str) -> Dict[str, str]:
@@ -50,7 +50,7 @@ def _bundle_single_file(package: str, files: Dict[str, str]) -> str:
 
         body = "\n".join(body_lines).strip()
 
-        # Hapus modifier 'public' pada deklarasi top-level selain Main.java
+
         if filename != "Main.java":
             body = re.sub(
                 r"^public\s+((?:abstract\s+|final\s+)?(?:class|enum|interface)\b)",
